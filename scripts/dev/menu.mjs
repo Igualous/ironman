@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const [, , out = '.shots/menu.png', hour = '', suit = '1'] = process.argv;
+const browser = await chromium.launch({ headless: false, channel: 'chrome', args: ['--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+await page.goto('http://localhost:5199/');
+await page.waitForSelector('#loadScreen.done', { timeout: 180000 });
+if (hour) await page.evaluate((h) => { window.__GAME__.env.hours = +h; window.__GAME__.env._refreshEnv(true); }, hour);
+await page.click(`.suitCard:nth-child(${suit})`);
+await page.waitForTimeout(3000);
+await page.evaluate(() => { document.getElementById('menuScreen').style.display = 'none'; });
+await page.waitForTimeout(400);
+await page.screenshot({ path: out });
+await browser.close();

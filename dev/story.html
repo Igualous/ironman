@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Story actors</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}</style></head>
+<body><script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { makeCharacter } from '/src/story/actors/human.js';
+import { buildMark1, setMark1Stages } from '/src/story/actors/mark1.js';
+import { buildMonger } from '/src/story/actors/monger.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x3a3e44);
+const pm = new THREE.PMREMGenerator(r);
+scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.6;
+const sun = new THREE.DirectionalLight(0xfff0e0, 2.5); sun.position.set(3, 5, -4); sun.castShadow = true; scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0x555049 })); floor.rotation.x = -Math.PI/2; floor.receiveShadow = true; scene.add(floor);
+const t0 = performance.now();
+const ids = (q.get('ids') || 'tonySuit,tonyCaptive,yinsen,pepper,stane,rhodey,soldier,insurgent,mk1').split(',');
+const actors = [];
+ids.forEach((id, i) => {
+  let root;
+  if (id === 'monger') { root = buildMonger().root; }
+  else if (id === 'mk1') { const p = buildMark1(); if (q.get('stage')) setMark1Stages(p, +q.get('stage')); root = p.root; }
+  else { const h = makeCharacter(id); if (q.get('state')) h.state = q.get('state'); h.talking = !!q.get('talk'); actors.push(h); root = h.root; for (let k=0;k<60;k++) h.update(1/60); }
+  root.position.x = (i - (ids.length - 1) / 2) * 0.9;
+  root.rotation.y = Math.PI + (+q.get('rot') || 0);
+  if (actors.length && actors[actors.length-1].root === root) actors[actors.length-1].heading = Math.PI + (+q.get('rot') || 0);
+  scene.add(root);
+});
+for (const a of actors) for (let k=0;k<30;k++) a.update(1/60);
+window.buildMs = performance.now() - t0;
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 100);
+const zoom = +q.get('zoom') || 1; const ty = +q.get('ty') || 1.0;
+cam.position.set(+q.get('cx') || 0, ty + 0.1, ids.length * 1.0 / zoom + 1.2 / zoom);
+cam.lookAt(+q.get('cx') || 0, ty, 0);
+r.render(scene, cam);
+window.done = true;
+</script></body></html>

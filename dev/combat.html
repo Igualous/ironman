@@ -1,0 +1,149 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Combat animation bench</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#1d2126}</style></head>
+<body><script type="module">
+// Melee animation bench: the real Player (src/player.js + armor/combat.js)
+// on a flat stub world, stepped at a fixed dt, with a training dummy ahead.
+// Driven by scripts/dev/combat.mjs through window.B. ?suit=mk3
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SUITS } from '/src/suits.js';
+import { Player } from '/src/player.js';
+
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping;
+r.autoClear = false;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a2e34);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-3, 5, -4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.2); rim.position.set(3, 2, 4); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x303030, 0.8));
+const grid = new THREE.GridHelper(20, 40, 0x667080, 0x3a4048); scene.add(grid);
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 200);
+const noop = () => {};
+const fx = new Proxy({}, { get: () => noop });
+const world = {
+  supportHeight: () => 0, groundHeight: () => 0, isWater: () => false,
+  solid: { near: () => [] }, pointInSolid: () => false,
+};
+const idx = Math.max(0, SUITS.findIndex((s) => s.id === (q.get('suit') || 'mk3')));
+const P = new Player(scene, camera, world, fx);
+if (idx) P.switchSuit(idx, true);
+P.group.position.set(0, 0, 0);
+// training dummy 1.25 m ahead (the suit faces -z)
+const dummy = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.8, 20), new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.7 }));
+dummy.position.set(0, 0.9, -1.25); scene.add(dummy);
+const hits = [];
+P.onPunch = (at, dir, info) => {
+  const d = Math.hypot(at.x - dummy.position.x, at.z - dummy.position.z);
+  hits.push({ kind: info?.kind, side: info?.side, d: +d.toFixed(2), y: +at.y.toFixed(2), contact: info?.contact?.toArray().map((v) => +v.toFixed(2)) });
+  return d < 1.2 ? 1 : 0;
+};
+const keys = new Set();
+const input = { down: (c) => keys.has(c), consumeMouse: () => ({ x: 0, y: 0 }), firePrimary: false, fireSecondary: false };
+const V = THREE.Vector3;
+
+// ---- measurements ----
+const torsoProfile = [[-0.1, 0.125, 0.1, 0.005], [0, 0.128, 0.102, 0], [0.08, 0.142, 0.11, -0.004], [0.17, 0.166, 0.124, -0.012], [0.26, 0.186, 0.134, -0.018], [0.33, 0.19, 0.13, -0.015], [0.4, 0.18, 0.115, -0.005], [0.46, 0.148, 0.095, 0], [0.51, 0.09, 0.07, 0.005]];
+function torsoAt(y) {
+  for (let i = 0; i < torsoProfile.length - 1; i++) {
+    const a = torsoProfile[i], b = torsoProfile[i + 1];
+    if (y >= a[0] && y <= b[0]) { const u = (y - a[0]) / (b[0] - a[0]); return [a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u]; }
+  }
+  return null;
+}
+const M = { reset() { Object.assign(this, { n: 0, pen: 0, penAt: '', slip: { left: 0, right: 0 }, soleMin: 9, kneeMax: { left: 0, right: 0 }, elbowMin: 9, elbowMax: 0, pelvisMin: 9, pelvisMax: -9, headMin: 9, headMax: -9, armX: 0, ball: { left: null, right: null }, pop: 0, popAt: '', prevQ: this.prevQ || null }); } };
+M.reset();
+function measure() {
+  const S = P.suit, s = P.def.stats.scale;
+  S.root.updateMatrixWorld(true);
+  M.n++;
+  // arm vs torso: points along the bones, in torso space, against the chest superellipse (+5 cm arm radius)
+  const inv = S.torso.matrixWorld.clone().invert();
+  for (const k of ['left', 'right']) {
+    const A = S.arms[k];
+    const pts = [A.elbow.getWorldPosition(new V()), A.wristRoll.getWorldPosition(new V()), A.hand.localToWorld(new V(0, -0.08, 0))];
+    const sh = A.shoulder.getWorldPosition(new V());
+    const seg = [[sh, pts[0]], [pts[0], pts[1]], [pts[1], pts[2]]];
+    seg.forEach(([a, b], si) => {
+      for (let i = 1; i <= 6; i++) {
+        if (si === 0 && i < 3) continue;   // the shoulder ball sits in the socket
+        const w = a.clone().lerp(b, i / 6).applyMatrix4(inv);
+        const pr = torsoAt(w.y / 1); if (!pr) continue;
+        const rr = 0.045;
+        const e = Math.pow(Math.abs(w.x) / (pr[0] + rr), 2.3) + Math.pow(Math.abs(w.z - pr[2]) / (pr[1] + rr), 2.3);
+        if (e < 1) { const pen = (1 - Math.pow(e, 1 / 2.3)) * (pr[1] + rr); if (pen > M.pen) { M.pen = pen; M.penAt = `${k} seg${si} y${w.y.toFixed(2)}`; } }
+      }
+    });
+    const ex = A.elbow.rotation.x; M.elbowMin = Math.min(M.elbowMin, ex); M.elbowMax = Math.max(M.elbowMax, ex);
+    // hand crossing the body midline far (fist through the chest)
+    const L = S.legs[k];
+    const kn = -new THREE.Euler().setFromQuaternion(L.knee.quaternion).x; M.kneeMax[k] = Math.max(M.kneeMax[k], kn);
+    const sole = L.sole.getWorldPosition(new V()); M.soleMin = Math.min(M.soleMin, sole.y);
+    // ball of the foot of a planted foot: must not slide
+    const aw = L.ankle.getWorldPosition(new V());
+    const qw = L.ankle.getWorldQuaternion(new THREE.Quaternion());
+    const ball = new V(0, -0.09 * s, -0.105 * s).applyQuaternion(qw).add(aw);
+    const planted = ball.y < 0.05 * s;
+    const B0 = M.ball[k];
+    if (planted && B0) M.slip[k] = Math.max(M.slip[k], Math.hypot(ball.x - B0.x, ball.z - B0.z));
+    if (planted && !B0) M.ball[k] = ball.clone();
+    if (!planted) M.ball[k] = null;
+  }
+  // largest per-frame joint rotation (pops / snaps)
+  const J = { pelvis: S.pelvis, torso: S.torso, head: S.head, shL: S.arms.left.shoulder, shR: S.arms.right.shoulder, elL: S.arms.left.elbow, elR: S.arms.right.elbow, hipL: S.legs.left.hip, hipR: S.legs.right.hip, knL: S.legs.left.knee, knR: S.legs.right.knee, anL: S.legs.left.ankle, anR: S.legs.right.ankle };
+  M.prevQ ||= {};
+  for (const k in J) { const q = J[k].quaternion; const p = M.prevQ[k]; if (p) { const a = p.angleTo(q) * 57.3; if (a > M.pop) { M.pop = a; M.popAt = k + '@' + M.n; } } M.prevQ[k] = q.clone(); }
+  const py = S.pelvis.getWorldPosition(new V()).y, hy = S.head.getWorldPosition(new V()).y;
+  M.pelvisMin = Math.min(M.pelvisMin, py); M.pelvisMax = Math.max(M.pelvisMax, py);
+  M.headMin = Math.min(M.headMin, hy); M.headMax = Math.max(M.headMax, hy);
+}
+function report() {
+  const f = (v) => +v.toFixed(3);
+  return { frames: M.n, armTorsoPenCm: f(M.pen * 100), penAt: M.penAt, footSlipCm: { L: f(M.slip.left * 100), R: f(M.slip.right * 100) }, soleMinCm: f(M.soleMin * 100),
+    kneeMaxDeg: { L: f(M.kneeMax.left * 57.3), R: f(M.kneeMax.right * 57.3) }, elbowDeg: [f(M.elbowMin * 57.3), f(M.elbowMax * 57.3)],
+    pelvisRangeCm: [f(M.pelvisMin * 100), f(M.pelvisMax * 100)], maxJointDegPerFrame: f(M.pop), popAt: M.popAt, headRangeCm: [f(M.headMin * 100), f(M.headMax * 100)], hits: hits.splice(0) };
+}
+
+function view(name) {
+  const p = P.position, yaw = P.suit.root.rotation.y, s = P.def.stats.scale;
+  const ang = { front: 0, side: Math.PI / 2, other: -Math.PI / 2, q34: 0.75, back34: 2.4, back: Math.PI }[name] ?? +name;
+  // ang 0 = in front of the suit looking at it
+  const a = yaw + ang, d = 5.2 * s;
+  camera.position.set(p.x - Math.sin(a) * d, p.y + 1.25 * s, p.z - Math.cos(a) * d);
+  camera.lookAt(p.x, p.y + 0.95 * s, p.z);
+}
+function render(views) {
+  dummy.visible = !!window.showDummy;
+  r.setScissorTest(true);
+  r.clear();
+  const n = views.length, w = Math.floor(innerWidth / n);
+  views.forEach((v, i) => {
+    view(v);
+    camera.aspect = w / innerHeight; camera.updateProjectionMatrix();
+    r.setViewport(i * w, 0, w, innerHeight); r.setScissor(i * w, 0, w, innerHeight);
+    r.render(scene, camera);
+  });
+  r.setScissorTest(false);
+}
+const step = (sec, dt = 1 / 60) => { const n = Math.round(sec / dt); for (let i = 0; i < n; i++) { P.update(dt, input); measure(); } };
+window.B = {
+  P, keys, step, render, report, measure, reset: () => M.reset(), dummy,
+  press(code) { keys.add(code); step(1 / 60); keys.delete(code); },
+  hold(code, on) { if (on) keys.add(code); else keys.delete(code); },
+  // trigger the same entry points as the game: F → player.punch(), Q → dodge
+  act(name, arg) {
+    if (name === 'punch') return P.punch();
+    if (name === 'do') return P.combat.request(arg[0], arg[1] || 'right');
+    if (name === 'dodge') return P.dodge(arg ?? 1);
+    if (name === 'hit') return P.takeDamage(arg?.amount ?? 20, arg?.from ? new V(...arg.from) : undefined);
+    return P.combat[name]?.(arg);
+  },
+  state: () => ({ act: P.combat.act && { kind: P.combat.act.kind, side: P.combat.act.side, t: +P.combat.act.t.toFixed(3) }, wUp: +P.combat.wUp.toFixed(2), wLow: +P.combat.wLow.toFixed(2), blocking: P.blocking, guard: P.combat.guard }),
+};
+step(1.0);
+M.reset();
+window.ready = true;
+</script></body></html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Helmet viewer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}</style></head>
+<body><script type="module">
+// Helmet close-ups: ?suit=mk3&yaw=0&pitch=0&dist=0.75&open=0&ty=0&grid=1
+// grid=1 renders the validation sheet (front, 3/4, sides, back, top, open states)
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SUITS, buildSuit } from '/src/suits.js';
+import { setHelmet } from '/src/armor/rig.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setPixelRatio(1);
+r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping;
+r.autoClear = false;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a2e34);
+const pm = new THREE.PMREMGenerator(r);
+scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-2, 3, -4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.4); rim.position.set(3, 2, 3); scene.add(rim);
+const def = SUITS.find((s) => s.id === (q.get('suit') || 'mk3'));
+const t0 = performance.now();
+const S = buildSuit(def);
+window.buildMs = performance.now() - t0;
+scene.add(S.root);
+S.root.updateMatrixWorld(true);
+const head = new THREE.Vector3();
+S.head.children[0].getWorldPosition(head);
+let tris = 0; S.head.traverse((o) => { if (o.isMesh && o.geometry) tris += (o.geometry.index ? o.geometry.index.count : (o.geometry.attributes.position?.count || 0)) / 3; });
+window.info = { head: head.toArray().map((v) => +v.toFixed(3)), helmetTris: Math.round(tris) };
+const cam = new THREE.PerspectiveCamera(+q.get('fov') || 24, 1, 0.01, 50);
+function view(yaw, pitch, dist, open, x, y, w, h, ty = 0) {
+  setHelmet(S, open);
+  S.root.updateMatrixWorld(true);
+  cam.aspect = w / h; cam.updateProjectionMatrix();
+  const c = head.clone(); c.y += ty;
+  // yaw 0 = looking at the face (suit faces -z)
+  cam.position.set(c.x - Math.sin(yaw) * Math.cos(pitch) * dist, c.y + Math.sin(pitch) * dist, c.z - Math.cos(yaw) * Math.cos(pitch) * dist);
+  cam.lookAt(c);
+  r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); r.setScissorTest(true);
+  r.render(scene, cam);
+}
+r.clear();
+if (q.get('grid')) {
+  const V = JSON.parse(q.get('grid') === '1' ? '[[0,0,0.8,0],[0.6,0.12,0.8,0],[1.5708,0,0.8,0],[-1.5708,0,0.8,0],[2.6,0.15,0.8,0],[3.1416,0,0.8,0],[0,0.9,0.8,0],[0.5,-0.35,0.8,0],[0,0,0.8,0.35],[0.7,0.1,0.85,0.6],[1.4,0.1,0.85,1],[0.35,0.2,0.85,1]]' : q.get('grid'));
+  const cols = 4, rows = Math.ceil(V.length / cols), w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows);
+  V.forEach((v, i) => view(v[0], v[1], v[2], v[3], (i % cols) * w, innerHeight - (Math.floor(i / cols) + 1) * h, w, h, v[4] || 0));
+} else {
+  view(+q.get('yaw') || 0, +q.get('pitch') || 0, +q.get('dist') || 0.75, +q.get('open') || 0, 0, 0, innerWidth, innerHeight, +q.get('ty') || 0);
+}
+window.done = true;
+</script></body></html>

@@ -1,0 +1,10 @@
+import { chromium } from 'playwright';
+const code = process.argv[2];
+const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--use-angle=vulkan','--enable-gpu','--ignore-gpu-blocklist','--enable-unsafe-swiftshader','--mute-audio'] });
+const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+const errs=[]; page.on('pageerror', e=>errs.push(e.message)); 
+await page.goto('http://localhost:5551/');
+await page.waitForSelector('#loadScreen.done', { timeout: 300000, state: 'attached' });
+const r = await page.evaluate(`(async()=>{const G=window.__GAME__; ${code}})()`);
+console.log(JSON.stringify(r,null,1)); if(errs.length) console.log('ERR',errs.slice(0,5));
+await browser.close();

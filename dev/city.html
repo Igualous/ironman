@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>City viewer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}</style></head>
+<body><script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createWorld } from '/src/city/index.js';
+import { Environment } from '/src/env/environment.js';
+import { quality } from '/src/quality.js';
+import { SUITS, buildSuit } from '/src/suits.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping;
+r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(+q.get('fov') || 60, innerWidth / innerHeight, 0.1, 14000);
+const env = new Environment(scene, r, quality);
+env.hours = +(q.get('h') || 15);
+if (q.get('w')) env.setWeather(q.get('w'));
+env.cur = { ...env.weather };
+const t0 = performance.now();
+const world = await createWorld(scene, r, (p, l) => console.log(p, l));
+window.buildMs = performance.now() - t0;
+const [x, y, z] = (q.get('pos') || '0,60,300').split(',').map(Number);
+const [lx, ly, lz] = (q.get('look') || '0,40,0').split(',').map(Number);
+cam.position.set(x, y, z); cam.lookAt(lx, ly, lz);
+if (q.get('suit')) {
+  const s = buildSuit(SUITS.find((d) => d.id === q.get('suit')));
+  s.root.position.set(lx, ly, lz); s.root.rotation.y = +(q.get('srot') || 0);
+  scene.add(s.root);
+}
+const comp = new EffectComposer(r, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }));
+comp.addPass(new RenderPass(scene, cam));
+comp.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.45, 0.5, 0.88));
+comp.addPass(new OutputPass());
+for (let i = 0; i < 4; i++) { env.update(0.016, cam, new THREE.Vector3()); world.update(0.016, i, cam); }
+env._refreshEnv(true);
+const tr = performance.now();
+comp.render();
+window.renderMs = performance.now() - tr;
+window.info = { calls: r.info.render.calls, tris: r.info.render.triangles, colliders: world.colliders.length, geos: r.info.memory.geometries };
+window.env = env; window.r = r; window.done = true;
+</script></body></html>

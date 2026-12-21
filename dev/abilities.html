@@ -1,0 +1,202 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Combat powers bench</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#15181c}</style></head>
+<body><script type="module">
+// Combat bench: the real Player + WeaponSystem (LMB/RMB/E routing, unibeam,
+// armor specials) + real particle FX, on a flat stub world with dummy
+// enemies (ground dummies, hovering drones) and an optional wall.
+// Driven by scripts/dev/abilities.mjs through window.B.
+//   ?suit=mk50  ?q=high|medium|low|min  ?wall=1
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SUITS } from '/src/suits.js';
+import { Player } from '/src/player.js';
+import { FX } from '/src/particles.js';
+import { WeaponSystem } from '/src/weapons.js';
+import { quality } from '/src/quality.js';
+import { audio } from '/src/audio.js';
+import { wearDef } from '/src/story/ctl/suit.js';
+import { CH2_SUITS } from '/src/story/ch2/kit.js';
+import { SUIT_ABILITY, validateAbilityMap } from '/src/combat/abilities.js';
+import { loadout } from '/src/combat/loadout.js';
+
+const q = new URLSearchParams(location.search);
+if (q.get('q')) quality.set(q.get('q'));
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.75;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1b1f25);
+scene.fog = new THREE.Fog(0x1b1f25, 60, 220);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.8); key.position.set(-3, 5, -4); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.0); rim.position.set(3, 2, 4); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x303030, 0.6));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.85 }));
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const grid = new THREE.GridHelper(200, 100, 0x59626e, 0x454c55); grid.position.y = 0.01; scene.add(grid);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 1500);
+const view = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.05, 1500);
+const composer = new EffectComposer(r);
+const rp = new RenderPass(scene, camera);
+composer.addPass(rp);
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.4, 0.35, 0.95));
+composer.addPass(new OutputPass());
+
+// ---- stub world: ground at 0 + optional wall boxes ----
+const walls = [];
+function addWall(min, max, tag) {
+  const b = { min: new THREE.Vector3(...min), max: new THREE.Vector3(...max), tag };
+  walls.push(b);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z), new THREE.MeshStandardMaterial({ color: 0x6b6f78, roughness: 0.8 }));
+  m.position.copy(b.min).add(b.max).multiplyScalar(0.5); scene.add(m);
+}
+const inBox = (p) => walls.some((b) => p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z);
+const world = {
+  supportHeight: () => 0, groundHeight: () => 0, isWater: () => false,
+  solid: { near: () => walls },
+  pointInSolid: inBox,
+  raycast(o, d, maxT) {
+    let best = null;
+    if (d.y < -1e-4) { const t = -o.y / d.y; if (t >= 0 && t <= maxT) best = t; }
+    for (const b of walls) {
+      let t0 = 0, t1 = maxT;
+      for (const ax of ['x', 'y', 'z']) {
+        if (Math.abs(d[ax]) < 1e-8) { if (o[ax] < b.min[ax] || o[ax] > b.max[ax]) { t0 = Infinity; break; } continue; }
+        let a = (b.min[ax] - o[ax]) / d[ax], c = (b.max[ax] - o[ax]) / d[ax];
+        if (a > c) [a, c] = [c, a];
+        t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+        if (t0 > t1) break;
+      }
+      if (t0 <= t1 && t0 < (best ?? Infinity)) best = t0;
+    }
+    return best;
+  },
+};
+if (q.get('wall')) addWall([-6, 0, -9], [6, 6, -8]);
+
+// ---- dummy enemies ----
+const fx = new FX(scene);
+fx.setBudget?.(quality.p.particles); fx.setMaxLights?.(quality.p.fxLights);
+const log = [];
+const enemies = { list: [], _damage(e, a, p) { e.takeDamage(a, p); }, blast(pos, radius) { log.push({ ev: 'blast', r: radius }); } };
+function dummy(x, y, z, kind = 'ground') {
+  const g = new THREE.Group();
+  const mesh = kind === 'drone'
+    ? new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 1), new THREE.MeshStandardMaterial({ color: 0x5a6270, metalness: 0.8, roughness: 0.35 }))
+    : new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.5, 1.9, 16), new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.7 }));
+  if (kind !== 'drone') mesh.position.y = 0.95;
+  g.add(mesh);
+  g.position.set(x, y, z);
+  scene.add(g);
+  const e = { kind, label: 'DUMMY', group: g, alive: true, health: 400, maxHealth: 400, radius: kind === 'drone' ? 1.5 : 0.6, position: g.position, dmg: 0, knocks: [], vel: new THREE.Vector3(), tilt: 0 };
+  // the target's centre for hit tests: ground dummies at chest height
+  if (kind !== 'drone') { e.position = new THREE.Vector3(x, 1, z); e.feet = g.position; }
+  e.takeDamage = (a) => { e.dmg += a; e.health -= a; if (e.health <= 0 && e.alive) { e.alive = false; g.visible = false; } };
+  e.knock = (dir, power, k) => { e.knocks.push({ power: +power.toFixed(2), k }); e.vel.addScaledVector(dir, 2 + power * 5); e.vel.y = 0; e.tilt += power * 0.4; };
+  enemies.list.push(e);
+  return e;
+}
+function stepDummies(dt) {
+  for (const e of enemies.list) {
+    if (e.vel.lengthSq() > 1e-4) { e.position.addScaledVector(e.vel, dt); if (e.feet) e.feet.set(e.position.x, 0, e.position.z); else e.group.position.copy(e.position); e.vel.multiplyScalar(Math.exp(-4 * dt)); }
+    e.tilt *= Math.exp(-3 * dt);
+    e.group.rotation.x = -e.tilt;
+  }
+}
+
+const hud = { jarvis: (t) => log.push({ ev: 'jarvis', t }), hitmarker: () => {}, alert: (t) => log.push({ ev: 'alert', t }), damageFlash() {} };
+const P = new Player(scene, camera, world, fx);
+const suitId = q.get('suit') || 'mk3';
+const idx = SUITS.findIndex((s) => s.id === suitId);
+if (idx > 0) P.switchSuit(idx, true);
+else if (idx < 0 && CH2_SUITS[suitId.replace('ch2-', '')]) wearDef(P, CH2_SUITS[suitId.replace('ch2-', '')]);
+P.group.position.set(0, 0, 0);
+P.onPunch = (at, dir, info) => {
+  let n = 0;
+  for (const e of enemies.list) if (e.alive && e.position.distanceTo(at) < (e.radius + 2.2)) { e.takeDamage(50 * (info?.power ?? 1)); e.knock(dir, info?.power ?? 1, 'melee'); n++; }
+  log.push({ ev: 'punch', kind: info?.kind, side: info?.side, n });
+  return n;
+};
+const W = new WeaponSystem(scene, P, fx, world, enemies, hud);
+
+// ---- input stub ----
+const keys = new Set();
+const presses = { 0: false, 2: false };
+const mouse = { x: 0, y: 0 };
+const input = {
+  firePrimary: false, fireSecondary: false,
+  down: (c) => keys.has(c),
+  consumeMouse: () => { const m = { x: mouse.x, y: mouse.y }; mouse.x = mouse.y = 0; return m; },
+  takePress: (b) => { const v = presses[b]; presses[b] = false; return v; },
+};
+
+let clock = 0;
+const step = (sec, dt = 1 / 60) => {
+  const n = Math.max(1, Math.round(sec / dt));
+  for (let i = 0; i < n; i++) {
+    clock += dt;
+    P.update(dt, input);
+    W.update(dt, input);
+    stepDummies(dt);
+    fx.update(dt, camera);
+  }
+};
+
+function orbit(name, dist = 6, h = 1.2, look = 0.95) {
+  const p = P.position, yaw = P.suit.root.rotation.y, s = P.def.stats.scale;
+  const ang = { front: 0, side: Math.PI / 2, other: -Math.PI / 2, q34: 0.75, back34: 2.4, back: Math.PI, q34l: -0.75 }[name] ?? +name;
+  const a = yaw + ang, d = dist * s;
+  view.position.set(p.x - Math.sin(a) * d, p.y + h * s, p.z - Math.cos(a) * d);
+  view.lookAt(p.x, p.y + look * s, p.z);
+}
+function render(views, o = {}) {
+  composer.render();          // warm the composer targets (first viewport)
+  r.setScissorTest(true);
+  const n = views.length, w = Math.floor(innerWidth / n);
+  views.forEach((v, i) => {
+    let cam = camera;
+    if (v !== 'game') {
+      if (typeof v === 'object') { view.position.set(...v.pos); view.lookAt(...v.at); view.fov = v.fov || 40; }
+      else { view.fov = 32; orbit(v, o.dist, o.h, o.look); }
+      cam = view;
+    }
+    cam.aspect = w / innerHeight; cam.updateProjectionMatrix();
+    rp.camera = cam;
+    r.setViewport(i * w, 0, w, innerHeight); r.setScissor(i * w, 0, w, innerHeight);
+    r.setViewport(i * w, 0, w, innerHeight); r.setScissor(i * w, 0, w, innerHeight);
+    // the composer renders full-screen; restrict it with the scissor
+    composer.render();
+  });
+  r.setScissorTest(false);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+}
+
+window.B = {
+  P, W, enemies, step, render, loadout, log, keys, input, dummy, addWall, mouse, SUIT_ABILITY,
+  problems: validateAbilityMap([...SUITS, ...Object.values(CH2_SUITS)]),
+  press(b) { presses[b] = true; if (b === 0) input.firePrimary = true; if (b === 2) input.fireSecondary = true; step(1 / 60); if (b === 0) input.firePrimary = false; if (b === 2) input.fireSecondary = false; },
+  hold(b, on) { if (b === 0) input.firePrimary = on; else if (b === 2) input.fireSecondary = on; else if (on) keys.add(b); else keys.delete(b); if (on && (b === 0 || b === 2)) presses[b] = true; },
+  key(code) { keys.add(code); step(1 / 60); keys.delete(code); },   // E / Q are edge-detected by WeaponSystem (no dodge on Q any more)
+  fly(y = 12) { P.grounded = false; P.jumping = false; P.group.position.y = y; P.velocity.set(0, 0, 0); },
+  state() {
+    const c = P.combat, a = W.abilities;
+    return {
+      act: c.act && [c.act.kind, c.act.side, +c.act.t.toFixed(2), c.act.combo], owner: c.owner, dash: !!c.dash, combo: c.comboStep,
+      pos: P.position.toArray().map((v) => +v.toFixed(2)), yaw: +P.suit.root.rotation.y.toFixed(2), grounded: P.grounded,
+      beam: W.beam.state, unibeam: W.unibeamActive, beamCam: +P.beamCam.toFixed(2), camDist: +P.camDistance.toFixed(2),
+      ability: a.id, slotE: a.slots[0].id, slotQ: a.slots[1].id, cdQ: +a.slots[1].cd.toFixed(2), deploys: a.deploys.length, abilityActive: a.active && a.active.constructor.name, phase: a.active?.phase, cd: +a.cd.toFixed(2), energy: +P.energy.toFixed(1),
+      enemies: enemies.list.map((e) => ({ dmg: +e.dmg.toFixed(1), alive: e.alive, knocks: e.knocks.length, pos: e.position.toArray().map((v) => +v.toFixed(1)) })),
+      missiles: a.missiles.length, lasersBusy: a._pools ? a._pools.lasers.items.filter((x) => x.busy).length : 0, glow: +(P.suit.glowMat.emissiveIntensity).toFixed(2),
+      hud: W.status(),
+    };
+  },
+  snapJoint() { const S = P.suit; return { torso: S.torso.rotation.toArray().slice(0, 3).map((v) => +v.toFixed(2)), root: S.root.position.toArray().map((v) => +v.toFixed(2)) }; },
+};
+if (q.get('audio')) audio.init();
+step(0.8);
+window.ready = true;
+</script></body></html>

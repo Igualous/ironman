@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Heroes bench</title>
+<style>body{margin:0;padding:24px;font:14px/1.5 system-ui,sans-serif;background:#15181c;color:#cfe3f4}a{color:#7fd0ff}code{background:#222a33;padding:1px 5px;border-radius:3px}</style></head>
+<body>
+<h3>Free Roam heroes bench</h3>
+<p>The heroes live in the real city (src/world/heroes). This page only launches the game with the dev flags the bench driver uses;
+the actual checks run in <code>HERO=cap|thor|widow|hawk|spider|hulk node scripts/dev/heroes.mjs</code>.</p>
+<p>In the game console: <code>__GAME__.heroes.spawn('thor')</code> · <code>__GAME__.heroes.snapshot()</code> · <code>__GAME__.heroes.auto = false</code></p>
+<ul id="l"></ul>
+<script>
+const l = document.getElementById('l');
+for (const id of ['cap', 'thor', 'widow', 'hawk', 'spider', 'hulk']) {
+  const li = document.createElement('li'), a = document.createElement('a');
+  a.href = '/?unlockall&quality=min&noevents'; a.textContent = 'Launch Free Roam (then run __GAME__.heroes.spawn("' + id + '"))';
+  li.append(id + ': ', a); l.append(li);
+}
+</script></body></html>

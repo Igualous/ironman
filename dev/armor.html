@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Armor viewer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}</style></head>
+<body><script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SUITS, buildSuit } from '/src/suits.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x30343a);
+const pm = new THREE.PMREMGenerator(r);
+scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 2.5); sun.position.set(3, 5, -4); scene.add(sun);
+const ids = (q.get('suits') || 'mk3,mk6,mk7,mk42,mk50').split(',');
+const t0 = performance.now();
+ids.forEach((id, i) => {
+  const def = SUITS.find((s) => s.id === id);
+  const p = buildSuit(def);
+  p.root.position.x = (i - (ids.length - 1) / 2) * 1.0;
+  p.root.rotation.y = Math.PI + (+q.get('rot') || 0);
+  if (q.get('pose') === 'fire') {
+    const a = p.arms.right;
+    a.shoulder.rotation.x = Math.PI / 2; a.wrist.rotation.z = Math.PI / 2;
+    for (const f of p.arms.left.fingers) for (const j of f) j.rotation.z = 0.9;
+  }
+  scene.add(p.root);
+});
+window.buildMs = performance.now() - t0;
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 100);
+const zoom = +q.get('zoom') || 1;
+const ty = +q.get('ty') || 1.0;
+cam.position.set(0, ty + 0.1, ids.length * 1.1 / zoom + 1.2 / zoom);
+cam.lookAt(0, ty, 0);
+r.render(scene, cam);
+window.done = true;
+</script></body></html>

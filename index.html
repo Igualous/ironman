@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%236fe3ff'/><circle cx='8' cy='8' r='3' fill='%23fff'/></svg>" />
+  <title>IRON MAN — LEGION PROTOCOL</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --hud: #6fe3ff;
+      --hud-dim: rgba(111, 227, 255, 0.35);
+      --hud-bg: rgba(4, 18, 28, 0.55);
+      --danger: #ff5340;
+      --gold: #ffc857;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    body {
+      font-family: Rajdhani, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      color: var(--hud);
+      user-select: none;
+    }
+    #app { position: fixed; inset: 0; }
+    canvas { display: block; }
+
+    .mono { font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
+
+    /* ---------- HUD ---------- */
+    #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+    #hud.active { display: block; }
+
+    #crosshair {
+      position: absolute; left: 50%; top: 50%; width: 56px; height: 56px;
+      transform: translate(-50%, -50%);
+    }
+    #crosshair::before, #crosshair::after {
+      content: ""; position: absolute; inset: 0; border-radius: 50%;
+    }
+    #crosshair::before {
+      border: 1px solid var(--hud-dim);
+      box-shadow: 0 0 12px rgba(111, 227, 255, 0.25) inset;
+    }
+    #crosshair::after {
+      inset: 24px; background: var(--hud); border-radius: 50%;
+      box-shadow: 0 0 8px var(--hud);
+    }
+    #crosshair .tick {
+      position: absolute; background: var(--hud); opacity: 0.9;
+      box-shadow: 0 0 6px var(--hud);
+    }
+    #crosshair .tick.n { left: 50%; top: -8px; width: 1px; height: 10px; }
+    #crosshair .tick.s { left: 50%; bottom: -8px; width: 1px; height: 10px; }
+    #crosshair .tick.w { top: 50%; left: -8px; height: 1px; width: 10px; }
+    #crosshair .tick.e { top: 50%; right: -8px; height: 1px; width: 10px; }
+    #crosshair.hit::before { border-color: var(--danger); }
+
+    #hitmarker {
+      position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
+      transform: translate(-50%, -50%) rotate(45deg);
+      opacity: 0; transition: opacity 0.25s;
+    }
+    #hitmarker span {
+      position: absolute; background: #fff; box-shadow: 0 0 6px #fff;
+    }
+    #hitmarker span:nth-child(1) { left: 0; top: 0; width: 8px; height: 2px; }
+    #hitmarker span:nth-child(2) { right: 0; top: 0; width: 2px; height: 8px; }
+    #hitmarker span:nth-child(3) { left: 0; bottom: 0; width: 2px; height: 8px; }
+    #hitmarker span:nth-child(4) { right: 0; bottom: 0; width: 8px; height: 2px; }
+    #hitmarker.show { opacity: 1; transition: none; }
+
+    .panel {
+      position: absolute; padding: 10px 14px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-dim);
+      border-radius: 6px;
+      text-shadow: 0 0 8px rgba(111, 227, 255, 0.6);
+    }
+    .panel h4 {
+      font-size: 10px; letter-spacing: 0.3em; opacity: 0.7; font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    #holo { position: absolute; inset: 0; width: 100%; height: 100%; }
+    /* scanlines + visor tint are drawn in the grade shader (compositing a
+       full-screen blended DOM layer every frame was very expensive) */
+    #vitals { left: 50%; transform: translateX(-50%); bottom: 22px; width: 380px; padding: 8px 14px 2px; }
+    .bar { height: 10px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; margin: 4px 0 10px; }
+    .bar .fill { height: 100%; width: 100%; border-radius: 3px; transition: width 0.12s linear; }
+    #healthFill { background: linear-gradient(90deg, #ff5340, #ff9b40); box-shadow: 0 0 10px rgba(255, 110, 60, 0.7); }
+    #energyFill { background: linear-gradient(90deg, #2bb8ff, #8ff7ff); box-shadow: 0 0 10px rgba(80, 220, 255, 0.7); }
+    .barlabel { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 0.2em; opacity: 0.85; }
+
+    #flightData { right: 24px; bottom: 24px; width: 172px; text-align: right; padding: 8px 12px; }
+    #flightData .big { font-family: Orbitron, sans-serif; font-size: 20px; font-weight: 500; letter-spacing: 0.05em; line-height: 1; }
+    #flightData .unit { font-size: 11px; opacity: 0.6; letter-spacing: 0.2em; }
+    #flightData .row { margin-bottom: 8px; }
+
+    #suitTag { left: 24px; top: 24px; }
+    #suitTag .name { font-family: Orbitron, sans-serif; font-size: 15px; letter-spacing: 0.2em; font-weight: 700; color: var(--gold); text-shadow: 0 0 10px rgba(255, 200, 87, 0.5); }
+    #suitTag .hint { font-size: 10px; opacity: 0.6; letter-spacing: 0.15em; margin-top: 4px; }
+
+    #objective { left: 50%; top: 22px; transform: translateX(-50%); min-width: 360px; text-align: center; }
+    #objective .title { font-size: 12px; letter-spacing: 0.35em; color: var(--gold); margin-bottom: 5px; }
+    #objective .text { font-size: 14px; letter-spacing: 0.08em; }
+    #objective .progress { font-size: 12px; opacity: 0.8; margin-top: 4px; letter-spacing: 0.2em; }
+
+    #bossBar { left: 50%; top: 90px; transform: translateX(-50%); width: 480px; display: none; }
+    #bossBar .name { text-align: center; font-size: 12px; letter-spacing: 0.4em; color: var(--danger); margin-bottom: 6px; }
+    #bossFill { background: linear-gradient(90deg, #ff2d1a, #ff7a3c); box-shadow: 0 0 12px rgba(255, 70, 30, 0.8); }
+
+    #jarvisLog {
+      position: absolute; left: 50%; bottom: 130px; transform: translateX(-50%);
+      width: 560px; text-align: center; pointer-events: none;
+    }
+    .jline {
+      font-size: 14px; letter-spacing: 0.1em; margin-top: 6px;
+      color: var(--hud); text-shadow: 0 0 10px rgba(111, 227, 255, 0.8);
+      animation: jfade 5s forwards;
+    }
+    .jline .who { color: var(--gold); }
+    @keyframes jfade { 0% { opacity: 0; } 6% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+    #damageVignette {
+      position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s;
+      background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 30, 10, 0.55) 100%);
+    }
+    #boostFx {
+      position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s;
+      background: radial-gradient(ellipse at center, transparent 55%, rgba(120, 220, 255, 0.18) 100%);
+    }
+    #lowHealth {
+      position: absolute; inset: 0; opacity: 0;
+      background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 20, 10, 0.4) 100%);
+    }
+    #lowHealth.on { animation: pulse 1.1s infinite; }
+    @keyframes pulse { 50% { opacity: 1; } }
+
+    .marker {
+      position: absolute; transform: translate(-50%, -50%);
+      font-size: 10px; letter-spacing: 0.15em; text-align: center; white-space: nowrap;
+    }
+    .marker .box {
+      width: 30px; height: 30px; margin: 0 auto 3px; position: relative;
+      /* corner brackets instead of a full box */
+      background:
+        linear-gradient(var(--danger), var(--danger)) left top / 9px 1.5px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) left top / 1.5px 9px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) right top / 9px 1.5px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) right top / 1.5px 9px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) left bottom / 9px 1.5px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) left bottom / 1.5px 9px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) right bottom / 9px 1.5px no-repeat,
+        linear-gradient(var(--danger), var(--danger)) right bottom / 1.5px 9px no-repeat;
+      filter: drop-shadow(0 0 4px rgba(255, 80, 60, 0.8));
+    }
+    .marker.objective .box { background: none; border: 1.5px solid var(--gold); border-radius: 50%; box-shadow: 0 0 10px rgba(255, 200, 87, 0.7); }
+    .marker.mission .box { background: none; border: 2px solid #58ff8a; border-radius: 50%; box-shadow: 0 0 14px rgba(88, 255, 138, 0.9); }
+    .marker.mission .lbl { color: #58ff8a; }
+    .marker.waypoint .box { background: none; border: 2px solid #ff4fd8; transform: rotate(45deg); box-shadow: 0 0 12px rgba(255, 79, 216, 0.9); }
+    .marker.waypoint .lbl { color: #ff4fd8; }
+    .marker .dist { color: rgba(255,255,255,0.85); }
+    .marker.offscreen .box { border-style: dashed; opacity: 0.7; }
+
+    /* ---------- Screens ---------- */
+    .screen {
+      position: fixed; inset: 0; display: none;
+      flex-direction: column; align-items: center; justify-content: center;
+      background: radial-gradient(ellipse at 50% 35%, rgba(10, 35, 55, 0.92), rgba(0, 4, 8, 0.97));
+      z-index: 10;
+    }
+    .screen.active { display: flex; }
+    /* the menu reveals the 3D hero shot on the right */
+    #menuScreen {
+      align-items: flex-start; padding-left: 5vw;
+      background: linear-gradient(100deg,
+        rgba(2, 9, 16, 0.94) 0%, rgba(2, 9, 16, 0.88) 34%,
+        rgba(3, 10, 18, 0.42) 62%, rgba(3, 10, 18, 0) 100%);
+    }
+    #menuScreen h1 { font-size: 46px; text-indent: 0; }
+    #menuScreen h2 { text-indent: 0; }
+    .screen h1 {
+      font-family: Orbitron, sans-serif;
+      font-size: 52px; font-weight: 700; letter-spacing: 0.35em; text-indent: 0.35em;
+      color: #fff; text-shadow: 0 0 30px rgba(111, 227, 255, 0.8);
+    }
+    .screen h2 { font-size: 14px; letter-spacing: 0.5em; text-indent: 0.5em; color: var(--gold); margin-top: 10px; font-weight: 400; }
+    .screen .sub { margin-top: 26px; font-size: 13px; opacity: 0.75; letter-spacing: 0.15em; max-width: 640px; text-align: center; line-height: 1.7; }
+
+    .btn {
+      pointer-events: auto; cursor: pointer; margin-top: 30px;
+      padding: 14px 60px; font-size: 15px; letter-spacing: 0.35em; text-indent: 0.35em;
+      color: var(--hud); background: rgba(111, 227, 255, 0.06);
+      border: 1px solid var(--hud); border-radius: 4px;
+      text-shadow: 0 0 10px rgba(111, 227, 255, 0.7);
+      transition: background 0.2s, box-shadow 0.2s;
+      font-family: inherit;
+    }
+    .btn:hover { background: rgba(111, 227, 255, 0.18); box-shadow: 0 0 24px rgba(111, 227, 255, 0.35); }
+    .btn.secondary { border-color: var(--hud-dim); opacity: 0.8; padding: 10px 40px; font-size: 12px; margin-top: 14px; }
+
+
+    /* armory: E / Q power loadout */
+    #armoryLoadout { max-width: 640px; margin-top: 16px; }
+    #hangarLoadout { max-width: 1000px; width: 100%; margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto; grid-auto-flow: column; gap: 0 28px; text-align: left; }
+    #hangarLoadout .loRow { align-items: flex-start; align-content: flex-start; }
+    #hangarLoadout .loDetail { min-height: 5.4em; margin-top: 4px; }
+    #armoryLoadout .loHead, #hangarLoadout .loHead { font-size: 10px; letter-spacing: 0.3em; color: var(--gold); margin: 12px 0 6px; }
+    #armoryLoadout .loRow, #hangarLoadout .loRow { display: flex; gap: 6px; flex-wrap: wrap; }
+    #armoryLoadout .loChip, #hangarLoadout .loChip { pointer-events: auto; cursor: pointer; padding: 6px 10px; font-size: 10px; letter-spacing: 0.12em; color: #fff;
+      border: 1px solid var(--hud-dim); border-radius: 6px; background: rgba(8, 24, 36, 0.6); transition: border-color 0.15s, box-shadow 0.15s; }
+    #armoryLoadout .loChip:hover, #hangarLoadout .loChip:hover { border-color: var(--hud); }
+    #armoryLoadout .loChip.selected, #hangarLoadout .loChip.selected { border-color: var(--gold); box-shadow: 0 0 14px rgba(255, 200, 87, 0.35); }
+    #armoryLoadout .loChip.ro, #hangarLoadout .loChip.ro { cursor: default; opacity: 0.55; }
+    #armoryLoadout .loDetail, #hangarLoadout .loDetail { margin-top: 6px; padding: 8px 10px; font-size: 10px; letter-spacing: 0.1em; line-height: 1.7; opacity: 0.85;
+      border: 1px solid var(--hud-dim); border-radius: 6px; background: rgba(8, 24, 36, 0.45); }
+    #armoryLoadout .loDetail b { color: var(--gold); font-weight: 600; }
+
+    #suitRow { display: flex; gap: 10px; margin-top: 30px; max-width: 640px; flex-wrap: wrap; }
+    .suitCard {
+      pointer-events: auto; cursor: pointer; width: 112px; padding: 10px 6px;
+      border: 1px solid var(--hud-dim); border-radius: 6px; text-align: center;
+      background: rgba(8, 24, 36, 0.6); transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .suitCard:hover { border-color: var(--hud); }
+    .suitCard.selected { border-color: var(--gold); box-shadow: 0 0 18px rgba(255, 200, 87, 0.35); }
+    .suitCard .swatch { width: 44px; height: 44px; margin: 0 auto 10px; border-radius: 50%; box-shadow: 0 0 14px rgba(255,255,255,0.25); }
+    .suitCard .nm { font-size: 12px; letter-spacing: 0.12em; color: #fff; }
+    .suitCard .st { font-size: 9px; letter-spacing: 0.1em; opacity: 0.65; margin-top: 6px; line-height: 1.6; }
+
+
+    /* armor hall (src/armorhall.js): info column + quick strip under the 3D carousel */
+    #hallUi { display: none; flex-direction: column; align-items: flex-start; width: min(440px, 36vw); margin-top: 14px; pointer-events: none; }
+    #menuScreen.hall #hallUi { display: flex; }
+    #menuScreen.hall { justify-content: flex-start; padding-top: 2.5vh; background: linear-gradient(100deg, rgba(2, 9, 16, 0.92) 0%, rgba(2, 9, 16, 0.78) 24%, rgba(3, 10, 18, 0.25) 40%, rgba(3, 10, 18, 0) 55%); }
+    #hallLoadout .loDetail { display: none; }
+    #menuScreen.hall > h1, #menuScreen.hall > h2, #menuScreen.hall > #qualityRow { display: none; }
+    #menuScreen.hall.fr #freeRoamPanel, #menuScreen.hall.ar #armoryPanel, #menuScreen.hall.fr #bayBar, #menuScreen.hall.ar #bayBar { display: none; }
+    #hallUi > * { pointer-events: auto; }
+    #hallUi .hallHdr { display: flex; gap: 18px; align-items: baseline; }
+    #hallUi .hallHdr .k { font-size: 11px; letter-spacing: 0.35em; color: var(--gold); }
+    #hallCount { font-size: 11px; letter-spacing: 0.2em; opacity: 0.6; }
+    #hallInfo { margin-top: 4px; }
+    #hallUi #hallInfo { width: 100%; }
+    #hallLoadout { max-width: 440px; margin-top: 4px; }
+    #hallLoadout .loHead { font-size: 10px; letter-spacing: 0.3em; color: var(--gold); margin: 12px 0 6px; }
+    #hallLoadout .loRow { display: flex; gap: 6px; flex-wrap: wrap; }
+    #hallLoadout .loChip { pointer-events: auto; cursor: pointer; padding: 6px 10px; font-size: 10px; letter-spacing: 0.12em; color: #fff;
+      border: 1px solid var(--hud-dim); border-radius: 6px; background: rgba(8, 24, 36, 0.6); transition: border-color 0.15s, box-shadow 0.15s; }
+    #hallLoadout .loChip:hover { border-color: var(--hud); }
+    #hallLoadout .loChip.selected { border-color: var(--gold); box-shadow: 0 0 14px rgba(255, 200, 87, 0.35); }
+    #hallLoadout .loChip.ro { cursor: default; opacity: 0.55; }
+    #hallLoadout .loDetail { margin-top: 6px; padding: 8px 10px; font-size: 10px; letter-spacing: 0.1em; line-height: 1.7; opacity: 0.85;
+      border: 1px solid var(--hud-dim); border-radius: 6px; background: rgba(8, 24, 36, 0.45); }
+    #hallLoadout .loDetail b { color: var(--gold); font-weight: 600; }
+    .hallBtns { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+    .hallBtns .btn { margin-top: 0; padding: 12px 38px; }
+    .hallBtns .btn.locked { border-color: var(--hud-dim); color: #8aa0ae; text-shadow: none; opacity: 0.7; }
+    .hallArrow { pointer-events: auto; cursor: pointer; font-family: inherit; font-size: 16px; color: var(--hud); background: rgba(111,227,255,0.06);
+      border: 1px solid var(--hud-dim); border-radius: 4px; width: 40px; height: 40px; }
+    .hallArrow:hover { border-color: var(--hud); background: rgba(111,227,255,0.18); }
+    #hallMsg { min-height: 1.6em; margin-top: 10px; font-size: 11px; letter-spacing: 0.14em; color: var(--gold); }
+    #hallMsg b { color: #ff9a6b; font-weight: 600; }
+    #hallMsg.shake { animation: hallShake 0.3s; }
+    @keyframes hallShake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+    #hallUi .hint { margin-top: 6px; font-size: 10px; letter-spacing: 0.2em; opacity: 0.55; }
+    .hallStrip { display: none; position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); width: max-content; max-width: 90vw; flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 6px; scrollbar-width: none; }
+    .hallStrip::-webkit-scrollbar { display: none; }
+    #menuScreen.hall .hallStrip { display: flex; margin: 0; max-width: 90vw; }
+    #menuScreen:not(.hall) .hallStrip { display: none; }
+    .suitCard.hallCard { flex: 0 0 auto; width: 66px; padding: 7px 4px; background: rgba(4, 14, 22, 0.72); }
+    .suitCard.hallCard .swatch { width: 26px; height: 26px; margin-bottom: 6px; }
+    .suitCard.hallCard .nm { font-size: 9px; letter-spacing: 0.06em; white-space: nowrap; }
+    .suitCard.hallCard.locked { opacity: 0.5; }
+    .chosenRow { display: flex; align-items: center; gap: 14px; margin-top: 26px; }
+    .chosenRow .k { font-size: 10px; letter-spacing: 0.3em; color: var(--gold); }
+    .chosenRow b { font-family: Orbitron, sans-serif; font-size: 16px; letter-spacing: 0.2em; color: #fff; font-weight: 600; }
+    .chosenRow .btn { margin-top: 0; padding: 8px 22px; font-size: 11px; letter-spacing: 0.2em; text-indent: 0; }
+
+    #controlsTable { margin-top: 28px; font-size: 11px; letter-spacing: 0.12em; opacity: 0.8; line-height: 1.9; column-count: 2; column-gap: 46px; }
+    #controlsTable b { color: var(--gold); font-weight: 600; display: inline-block; min-width: 92px; }
+
+    #deathScreen h1 { color: var(--danger); text-shadow: 0 0 30px rgba(255, 60, 40, 0.8); }
+
+    #banner {
+      position: fixed; left: 50%; top: 32%; transform: translateX(-50%);
+      font-size: 30px; font-weight: 200; letter-spacing: 0.5em; text-indent: 0.5em;
+      color: var(--gold); text-shadow: 0 0 26px rgba(255, 200, 87, 0.8);
+      opacity: 0; pointer-events: none; white-space: nowrap; z-index: 9;
+    }
+    #banner.show { animation: bannerIn 3.2s forwards; }
+    @keyframes bannerIn {
+      0% { opacity: 0; transform: translateX(-50%) scale(1.25); }
+      12% { opacity: 1; transform: translateX(-50%) scale(1); }
+      82% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    #bootOverlay {
+      position: fixed; inset: 0; z-index: 20; display: none;
+      background: #010407; color: var(--hud);
+      font-family: "Cascadia Code", "Fira Code", monospace;
+      padding: 12vh 14vw; font-size: 14px; line-height: 2; letter-spacing: 0.06em;
+    }
+    #bootOverlay.active { display: block; }
+
+    /* ---------- loading ---------- */
+    #loadScreen {
+      position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 40%, #071a28, #010407 70%);
+      transition: opacity 0.6s;
+    }
+    #loadScreen.done { opacity: 0; pointer-events: none; }
+    #loadScreen .ring {
+      width: 120px; height: 120px; border-radius: 50%; position: relative;
+      border: 2px solid rgba(111,227,255,0.2); box-shadow: 0 0 40px rgba(111,227,255,0.35), inset 0 0 30px rgba(111,227,255,0.35);
+      animation: spin 3s linear infinite;
+    }
+    #loadScreen .ring::before { content: ""; position: absolute; inset: 14px; border-radius: 50%; border: 6px dashed rgba(111,227,255,0.7); }
+    #loadScreen .ring::after { content: ""; position: absolute; inset: 42px; border-radius: 50%; background: #dff6ff; box-shadow: 0 0 30px #6fe3ff, 0 0 60px #6fe3ff; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loadScreen h1 { font-family: Orbitron, sans-serif; font-weight: 700; letter-spacing: 0.4em; color: #fff; margin-top: 34px; font-size: 22px; text-shadow: 0 0 20px rgba(111,227,255,0.8); }
+    #loadBar { width: 360px; height: 4px; background: rgba(111,227,255,0.12); margin-top: 22px; border-radius: 2px; overflow: hidden; }
+    #loadFill { height: 100%; width: 0; background: linear-gradient(90deg, #2bb8ff, #dff6ff); box-shadow: 0 0 12px #6fe3ff; transition: width 0.25s; }
+    #loadLabel { margin-top: 12px; font-size: 12px; letter-spacing: 0.3em; opacity: 0.75; }
+    #qualityRow { display: flex; gap: 8px; margin-top: 18px; align-items: center; font-size: 11px; letter-spacing: 0.2em; opacity: 0.9; }
+    #qualityRow button { pointer-events: auto; cursor: pointer; font-family: inherit; font-size: 11px; letter-spacing: 0.2em; color: var(--hud); background: rgba(111,227,255,0.05); border: 1px solid var(--hud-dim); padding: 5px 10px; border-radius: 3px; }
+    #qualityRow button.on { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 10px rgba(255,200,87,0.3); }
+    #bootOverlay .ok { color: #7dffa8; }
+    #hud.storySuit #objective, #hud.storySuit #suitTag, #hud.storySuit #markers, #hud.storySuit #jarvisLog { display: none; }
+    #hud.storySuit #bossBar { top: 150px; }
+
+    /* ---------- Stark Tower ---------- */
+    /* combat command strip: what LMB / RMB / E / Q / R do right now */
+    #combatHud { left: 24px; bottom: 24px; width: 232px; padding: 7px 10px 6px; }
+    #combatHud .cmd { position: relative; display: flex; align-items: center; gap: 8px; padding: 3px 0 4px; font-size: 11px; letter-spacing: 0.14em; transition: opacity 0.2s; }
+    #combatHud .key { min-width: 34px; padding: 1px 0; border: 1px solid var(--hud-dim); border-radius: 3px; text-align: center; font-size: 10px; font-weight: 600; }
+    #combatHud .lbl { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #combatHud .sub { font-size: 9px; opacity: 0.7; letter-spacing: 0.12em; }
+    #combatHud .cd { position: absolute; left: 42px; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,0.08); }
+    #combatHud .cd i { display: block; height: 100%; width: 0; background: var(--hud); box-shadow: 0 0 6px var(--hud); }
+    #combatHud .cmd.locked { opacity: 0.32; }
+    #combatHud .cmd.cool .lbl { opacity: 0.55; }
+    #combatHud .cmd.active .key { background: var(--hud); color: #04121c; box-shadow: 0 0 10px var(--hud); }
+    #combatHud .cmd.e .lbl { color: var(--gold); text-shadow: 0 0 8px rgba(255, 200, 87, 0.55); font-weight: 600; }
+    #combatHud .cmd.e .cd i { background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+    #combatHud .cmd.e.ready .key { border-color: var(--gold); color: var(--gold); animation: eReady 1.6s ease-in-out infinite; }
+    #combatHud .cmd.e.denied { animation: eDenied 0.25s linear 2; }
+    @keyframes eReady { 0%, 100% { box-shadow: 0 0 0 rgba(255,200,87,0); } 50% { box-shadow: 0 0 10px rgba(255,200,87,0.8); } }
+    @keyframes eDenied { 0%, 100% { transform: translateX(0); } 33% { transform: translateX(-3px); } 66% { transform: translateX(3px); } }
+    #towerTag { position: absolute; left: 24px; top: 118px; font-size: 11px; letter-spacing: 0.3em; color: var(--gold); text-shadow: 0 0 10px rgba(255,200,87,0.6); opacity: 0; transition: opacity 0.4s; }
+    #towerTag.on { opacity: 1; }
+    #interactPrompt {
+      position: absolute; left: 50%; top: 62%; transform: translateX(-50%);
+      display: none; align-items: center; gap: 12px; padding: 8px 18px;
+      background: rgba(4, 18, 28, 0.7); border: 1px solid var(--hud-dim); border-radius: 4px;
+      font-size: 14px; letter-spacing: 0.22em; color: #fff; text-shadow: 0 0 8px rgba(111,227,255,0.7);
+    }
+    #interactPrompt.on { display: flex; }
+    #interactPrompt b { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid var(--gold); border-radius: 4px; color: var(--gold); font-family: Orbitron, sans-serif; font-size: 13px; }
+    #interactPrompt.locked { border-color: rgba(255,83,64,0.6); }
+    #interactPrompt.locked b { display: none; }
+    #elevPanel { left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 340px; display: none; }
+    #elevPanel.on { display: block; }
+    #elevFloors .fl { display: flex; gap: 14px; align-items: center; padding: 8px 6px; font-size: 15px; letter-spacing: 0.18em; border-bottom: 1px solid rgba(111,227,255,0.12); }
+    #elevFloors .fl b { font-family: Orbitron, sans-serif; color: var(--gold); width: 26px; }
+    #elevFloors .fl .n { font-family: Orbitron, sans-serif; width: 34px; opacity: 0.8; }
+    #elevFloors .fl.here { opacity: 0.45; }
+    #elevPanel .hint, #armoryOverlay .hint, #suitupOverlay .hint { font-size: 10px; letter-spacing: 0.2em; opacity: 0.65; margin-top: 10px; }
+    #towerFade { position: fixed; inset: 0; z-index: 8; background: #010508; opacity: 0; pointer-events: none; transition: opacity 0.45s; display: flex; align-items: center; justify-content: center; }
+    #towerFade.on { opacity: 1; }
+    #towerFade .lbl { font-family: Orbitron, sans-serif; font-size: 20px; letter-spacing: 0.4em; color: var(--hud); text-shadow: 0 0 16px rgba(111,227,255,0.8); }
+    #armoryOverlay {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: none; flex-direction: column; align-items: center;
+      padding: 18px 4vw 22px; background: linear-gradient(0deg, rgba(2,9,16,0.92), rgba(2,9,16,0.6) 70%, rgba(2,9,16,0));
+    }
+    #armoryOverlay.on { display: flex; }
+    #armoryOverlay .hdr { display: flex; gap: 24px; align-items: baseline; }
+    #armoryOverlay .hdr .k { font-size: 11px; letter-spacing: 0.35em; color: var(--gold); }
+    #armoryOverlay .hdr .t { font-family: Orbitron, sans-serif; font-size: 18px; letter-spacing: 0.3em; color: #fff; }
+    #hangarSuitRow { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; justify-content: center; max-width: 1240px; }
+    #hangarSuitRow .suitCard { pointer-events: auto; }
+    #hangarSuitRow .suitCard.worn { border-style: dashed; }
+    #hangarSuitInfo { margin-top: 10px; font-size: 13px; letter-spacing: 0.12em; min-height: 1.4em; color: #dff6ff; }
+    #suitupOverlay { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); width: min(520px, 80vw); z-index: 9; display: none; flex-direction: column; gap: 8px; font-size: 11px; letter-spacing: 0.18em; }
+    #suitupOverlay.on { display: flex; }
+    #suitupOverlay .cap { display: flex; justify-content: space-between; color: #fff; text-shadow: 0 0 10px rgba(111,227,255,0.6); }
+    #suitupOverlay .cap .stg { color: var(--gold); }
+    #suitupOverlay .bar { height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden; }
+    #suitupOverlay .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #2bb8ff, #8ff7ff); box-shadow: 0 0 10px rgba(80,220,255,0.7); }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud">
+    <canvas id="holo"></canvas>
+    <div id="crosshair">
+      <span class="tick n"></span><span class="tick s"></span>
+      <span class="tick w"></span><span class="tick e"></span>
+    </div>
+    <div id="hitmarker"><span></span><span></span><span></span><span></span></div>
+
+    <div id="vitals" class="panel">
+      <div class="barlabel"><span>ARMOR INTEGRITY</span><span id="healthNum" class="mono">100%</span></div>
+      <div class="bar"><div class="fill" id="healthFill"></div></div>
+      <div class="barlabel"><span>ARC REACTOR</span><span id="energyNum" class="mono">100%</span></div>
+      <div class="bar"><div class="fill" id="energyFill"></div></div>
+    </div>
+
+    <div id="flightData" class="panel">
+      <div class="row"><div class="big mono" id="speedVal">0</div><div class="unit">VELOCITY · KM/H</div></div>
+      <div class="row"><div class="big mono" id="altVal">0</div><div class="unit">ALTITUDE · M</div></div>
+      <div class="unit" id="flightMode">HOVER</div>
+    </div>
+
+    <div id="suitTag" class="panel">
+      <h4>ACTIVE ARMOR</h4>
+      <div class="name" id="suitName">MARK VII</div>
+      <div class="hint">[1–0] SWITCH ARMOR</div>
+    </div>
+
+    <div id="combatHud" class="panel">
+      <div class="cmd" data-k="lmb"><span class="key">LMB</span><span class="lbl">STRIKE</span><span class="sub"></span><span class="cd"><i></i></span></div>
+      <div class="cmd" data-k="rmb"><span class="key">RMB</span><span class="lbl">UNIBEAM</span><span class="sub"></span><span class="cd"><i></i></span></div>
+      <div class="cmd e" data-k="e"><span class="key">E</span><span class="lbl">SPECIAL</span><span class="sub"></span><span class="cd"><i></i></span></div>
+      <div class="cmd" data-k="q"><span class="key">Q</span><span class="lbl">POWER 2</span><span class="sub"></span><span class="cd"><i></i></span></div>
+      <div class="cmd" data-k="r"><span class="key">R</span><span class="lbl">GUARD</span><span class="sub"></span><span class="cd"><i></i></span></div>
+    </div>
+
+    <div id="objective" class="panel">
+      <div class="title" id="missionTitle">FREE ROAM</div>
+      <div class="text" id="objectiveText">Explore the city. Press L to start a mission.</div>
+      <div class="progress mono" id="objectiveProgress"></div>
+    </div>
+
+    <div id="bossBar" class="panel">
+      <div class="name" id="bossName">LEVIATHAN</div>
+      <div class="bar"><div class="fill" id="bossFill"></div></div>
+    </div>
+
+    <div id="jarvisLog"></div>
+    <div id="markers"></div>
+    <div id="towerTag"></div>
+    <div id="interactPrompt"><b>E</b><span></span></div>
+    <div id="elevPanel" class="panel">
+      <h4>STARK TOWER · ELEVATOR</h4>
+      <div id="elevFloors"></div>
+      <div class="hint">PRESS A FLOOR NUMBER · E / ESC CLOSE</div>
+    </div>
+    <div id="damageVignette"></div>
+    <div id="boostFx"></div>
+    <div id="lowHealth"></div>
+  </div>
+
+  <div id="banner"></div>
+
+  <div id="towerFade"><div class="lbl"></div></div>
+
+  <div id="armoryOverlay">
+    <div class="hdr"><span class="k">STARK TOWER · ARMORY · LEVEL 56</span><span class="t">SELECT ARMOR</span></div>
+    <div id="hangarSuitRow"></div>
+    <div id="hangarSuitInfo"></div>
+    <div id="hangarLoadout"></div>
+    <div class="hint"><b>A / D</b> BROWSE · <b>E / ENTER / CLICK</b> SUIT UP · <b>Q / BACKSPACE</b> CANCEL</div>
+  </div>
+
+  <div id="suitupOverlay">
+    <div class="cap"><span class="stg" id="suStage">ASSEMBLY</span><span class="step" id="suStep">—</span></div>
+    <div class="bar"><i id="suFill"></i></div>
+    <div class="hint"><b>SPACE</b> SKIP SEQUENCE</div>
+  </div>
+
+  <div id="bootOverlay"></div>
+
+  <div id="loadScreen">
+    <div class="ring"></div>
+    <h1>LEGION PROTOCOL</h1>
+    <div id="loadBar"><div id="loadFill"></div></div>
+    <div id="loadLabel">INITIALIZING</div>
+  </div>
+
+  <div id="menuScreen" class="screen active">
+    <h1>IRON MAN</h1>
+    <h2>LEGION PROTOCOL</h2>
+
+    <div id="modeHub">
+      <button class="modeBtn" id="modeStory"><span class="tag" id="storyTag">NEW</span><div class="t">STORY MODE</div><div class="d">Relive Tony Stark's journey — from a cave in Kunar to "I am Iron Man."</div></button>
+      <button class="modeBtn" id="modeFree"><div class="t">FREE ROAM</div><div class="d">Fly the open city in any unlocked armor. Missions on demand.</div></button>
+      <button class="modeBtn" id="modeArmory"><div class="t">ARMORY</div><div class="d">Inspect every suit, its stats and how to unlock it.</div></button>
+    </div>
+
+    <div id="freeRoamPanel">
+      <div class="chosenRow"><span class="k">ARMOR</span><b id="frChosen"></b><button class="btn secondary toHall">◂ ARMOR HALL</button></div>
+      <button class="btn" id="launchBtn">INITIALIZE SUIT</button>
+      <div id="controlsTable">
+        <div><b>MOUSE</b> Look / steer</div>
+        <div><b>W A S D</b> Thrust</div>
+        <div><b>SPACE</b> Jump · <b>2×</b> take off · hold: ascend</div>
+        <div><b>C</b> Descend / land · on foot: slow walk</div>
+        <div><b>SHIFT / TAB</b> Boost (supersonic) · on foot: run</div>
+        <div><b>S</b> In flight: brake (stops climb, descent and glide) · C: descend and land softly (auto-lands near the ground)</div>
+        <div><b>LMB</b> On foot: 8-hit combo of punches, palm blasts and kicks (keep clicking; dashes to distant foes) · flying: repulsor</div>
+        <div><b>RMB hold</b> Unibeam (charge, then fire)</div>
+        <div><b>E / Q</b> Armor powers 1 / 2 (pick them in the armory)</div>
+        <div><b>TAB + A / D</b> Barrel roll left / right (turbo only)</div>
+        <div><b>1 – 0</b> Switch armor</div>
+        <div><b>M</b> Next mission</div>
+        <div><b>F2</b> Stark Database (races, collectibles, achievements)</div>
+        <div><b>ESC / P</b> Pause</div>
+        <div><b>V</b> Toggle camera</div>
+        <div><b>R</b> Guard (+C forearms, look up: overhead) · cancels the combo</div>
+        <div><b>H</b> Open / seal faceplate (grounded)</div>
+        <div><b>T</b> Advance time +2h</div>
+        <div><b>Y</b> Cycle weather</div>
+        <div><b>O</b> Graphics quality</div>
+        <div><b>E (tower)</b> Interact · elevator · armory</div>
+      </div>
+      <button class="backLink" data-back>◂ BACK</button>
+    </div>
+
+    <div id="armoryPanel">
+      <div class="chosenRow"><button class="btn secondary toHall">◂ ARMOR HALL</button></div>
+      <div id="armoryInfo"></div>
+      <div id="armoryLoadout"></div>
+      <button class="backLink" data-back>◂ BACK</button>
+    </div>
+
+    <div id="hallUi">
+      <div class="hallHdr"><span class="k">ARMOR HALL</span><span id="hallCount"></span></div>
+      <div id="hallInfo"></div>
+      <div class="hallBtns">
+        <button class="hallArrow" id="hallPrev" aria-label="Previous armor">◂</button>
+        <button class="btn" id="hallSelect">SELECT ARMOR</button>
+        <button class="hallArrow" id="hallNext" aria-label="Next armor">▸</button>
+      </div>
+      <div id="hallMsg"></div>
+      <div class="hint"><span>← → / A D / WHEEL / DRAG · BROWSE</span> · <span>ENTER · SELECT</span> · <span>ESC · BACK</span></div>
+      <div id="hallLoadout"></div>
+      <button class="backLink" data-back>◂ BACK</button>
+    </div>
+    <div class="hallStrip" id="hallStrip"></div>
+
+    <div id="bayBar">
+      <div class="cap"><span class="stg" id="bayStage">ASSEMBLY BAY</span><span class="step" id="bayStep">—</span></div>
+      <div class="comp" id="bayComp"></div>
+      <div class="bar"><i id="bayFill"></i></div>
+      <div class="row">
+        <button id="bayAssemble">REPLAY</button>
+        <button data-speed="1" class="on">×1</button><button data-speed="2">×2</button><button data-speed="4">×4</button>
+        <button id="baySkip">SKIP</button>
+        <button id="bayView">VIEW</button>
+      </div>
+      <div class="hint">DRAG TO ORBIT · WHEEL TO ZOOM</div>
+    </div>
+
+    <div id="qualityRow">GRAPHICS
+      <button data-q="min">MIN</button><button data-q="low">LOW</button><button data-q="medium">MEDIUM</button><button data-q="high">HIGH</button>
+    </div>
+  </div>
+
+  <div id="pauseScreen" class="screen">
+    <h1 style="font-size:34px">PAUSED</h1>
+    <button class="btn" id="resumeBtn">RESUME</button>
+    <button class="btn secondary" id="quitBtn">RETURN TO HANGAR</button>
+  </div>
+
+  <div id="deathScreen" class="screen">
+    <h1 style="font-size:40px">SUIT FAILURE</h1>
+    <div class="sub" id="deathQuote">"Sir, I'm afraid we've lost structural integrity."</div>
+    <button class="btn" id="respawnBtn">REBOOT SUIT</button>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

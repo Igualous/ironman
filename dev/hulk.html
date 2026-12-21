@@ -1,0 +1,68 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Hulk viewer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#111}</style></head>
+<body><script type="module">
+// Hulk model sheet: ?lod=0&grid=body|face|hands|pose&pose=<name>&t=<sec>&night=1
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HulkModel } from '/src/hulk/model.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight);
+r.toneMapping = THREE.ACESFilmicToneMapping; r.autoClear = false;
+r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+const night = q.get('night');
+scene.background = new THREE.Color(night ? 0x0b0e14 : 0x5a6470);
+const pm = new THREE.PMREMGenerator(r);
+scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = night ? 0.25 : 0.7;
+const key = new THREE.DirectionalLight(night ? 0xffa060 : 0xfff2e0, night ? 2.5 : 3.0); key.position.set(-3, 6, 5); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -3, right: 3, top: 5, bottom: -1 }); key.shadow.bias = -0.0005;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xa8c8ff, night ? 1.5 : 1.6); rim.position.set(4, 3, -4); scene.add(rim);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x3a3a3c, roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+const H = new HulkModel();
+scene.add(H.root);
+// ?scale=2 renders the actor at its in-game scale (views scale with it)
+const SC = +(q.get('scale') || 1);
+H.root.scale.setScalar(SC);
+if (SC !== 1) { Object.assign(key.shadow.camera, { left: -3 * SC, right: 3 * SC, top: 5 * SC, bottom: -1 }); key.position.multiplyScalar(SC); }
+await H.load();
+await H.loading;
+const lod = +(q.get('lod') || 0);
+for (let i = 0; i < 3; i++) H.meshes[i].visible = i === lod;
+H.meshes[lod].castShadow = true;
+window.H = H;
+if (q.get('dbg')) { scene.background = new THREE.Color(0xff00ff); for (const m of H.meshes) m.material = new THREE.MeshNormalMaterial(); }
+if (q.get('pose')) {
+  const { HulkAnimator } = await import('/src/hulk/anim.js');
+  const A = new HulkAnimator(H);
+  window.A = A;
+  A.debugPose(q.get('pose'), +(q.get('t') || 0), JSON.parse(q.get('expr') || 'null'));
+}
+H.root.updateMatrixWorld(true);
+const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
+function view(yaw, pitch, dist, ty, x, y, w, h, tx = 0) {
+  cam.aspect = w / h; cam.updateProjectionMatrix();
+  const c = new THREE.Vector3(tx * SC, ty * SC, 0);
+  dist *= SC;
+  cam.position.set(c.x + Math.sin(yaw) * Math.cos(pitch) * dist, c.y + Math.sin(pitch) * dist, c.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+  cam.lookAt(c);
+  r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); r.setScissorTest(true);
+  r.render(scene, cam);
+}
+r.clear();
+const G = {
+  body: [[0, 0.05, 9, 1.95], [0.7, 0.1, 9, 1.95], [Math.PI / 2, 0.05, 9, 1.95], [Math.PI, 0.05, 9, 1.95]],
+  face: [[0, 0, 1.3, 3.58], [0.5, 0.05, 1.3, 3.58], [1.3, 0.05, 1.3, 3.58], [-0.4, -0.25, 1.3, 3.55]],
+  torso: [[0, 0.1, 3.6, 2.6], [0.8, 0.15, 3.6, 2.6], [2.4, 0.1, 3.6, 2.6], [Math.PI, 0.1, 3.6, 2.6]],
+  hands: [[1.57, 0, 1.4, 1.45, 1.3], [0.4, 0.1, 1.4, 1.45, 1.3], [0, -0.3, 1.6, 0.25, 0.4], [-2.2, 0.1, 1.4, 1.45, 1.3]],
+};
+const V = G[q.get('grid') || 'body'] || JSON.parse(q.get('grid'));
+const cols = V.length > 4 ? 4 : V.length, rows = Math.ceil(V.length / cols), w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows);
+V.forEach((v, i) => view(v[0], v[1], v[2], v[3], (i % cols) * w, innerHeight - (Math.floor(i / cols) + 1) * h, w, h, v[4] || 0));
+window.done = true;
+</script></body></html>

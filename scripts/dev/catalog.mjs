@@ -1,0 +1,81 @@
+// Mission catalog (L) + map (M) without pause: opens the catalog, arrows/Enter accept,
+// checks the green site on map/HUD, teleports to the site and confirms the mission starts.
+//   node scripts/dev/catalog.mjs [outDir]
+import { chromium } from 'playwright';
+import { mkdirSync } from 'fs';
+
+const out = process.argv[2] || '/tmp/catalog-shots';
+mkdirSync(out, { recursive: true });
+const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error: ${m.text()}`); });
+await page.goto(process.env.GAME_URL || 'http://localhost:5199/', { waitUntil: 'load' });
+await page.waitForSelector('#loadScreen.done', { timeout: 180000 });
+await page.click('#modeFree'); await page.click('.suitCard:nth-child(1)'); await page.click('#launchBtn');
+await page.waitForTimeout(5000);
+const G = (f, a) => page.evaluate(f, a);
+const ok = []; const check = (name, cond) => { ok.push([name, !!cond]); console.log(cond ? 'OK  ' : 'FAIL', name); };
+
+await page.keyboard.press('KeyL'); await page.waitForTimeout(200);
+check('L opens catalog', await G(() => window.__GAME__.missions.open && getComputedStyle(document.getElementById('missionCat')).display === 'block'));
+const board = await G(() => window.__GAME__.missions.board.map((e) => `${e.kind}:${e.cat}:${e.title}`));
+console.log('board:', board.join(' | '));
+check('board mixes contracts and side jobs', board.length >= 5 && board.some((b) => b.startsWith('event')));
+const rolls = await G(() => { const m = window.__GAME__.missions, out = []; for (let i = 0; i < 4; i++) { m._rollBoard(); out.push(m.board.map((e) => e.title).join('|')); } return out; });
+console.log('rerolls:', rolls.map((r) => r.slice(0, 90)).join('\n        '));
+check('rerolls vary', new Set(rolls).size > 1);
+await page.keyboard.press('KeyL'); await page.keyboard.press('KeyL'); await page.waitForTimeout(100);
+const evIdx = await G(() => window.__GAME__.missions.board.findIndex((e) => e.kind === 'event'));
+const curSel = await G(() => window.__GAME__.missions.sel);
+for (let i = 0; i < (evIdx - curSel + 70) % (await G(() => window.__GAME__.missions.board.length)); i++) await page.keyboard.press('ArrowDown');
+check('arrows reach the side job', await G(() => window.__GAME__.missions.sel) === evIdx);
+await page.screenshot({ path: `${out}/catalog.png` });
+await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+check('Enter accepts side job: adopted into the world, tracked', await G(() => { const g = window.__GAME__, a = g.missions.accepted; return a?.kind === 'event' && g.living.events.includes(a.ev) && a.ev.discovered && g.living.save.data.tracked === a.ev.id && !g.missions.open; }));
+check('HUD has green mission marker', await G(() => window.__GAME__.missions.markers()[0]?.type === 'mission'));
+await page.keyboard.press('KeyM'); await page.waitForTimeout(400);
+check('M opens map, game state stays playing', await G(() => window.__GAME__.living.map.open && window.__GAME__.state === 'playing'));
+check('map shows mission point', await G(() => !!window.__GAME__.living.map.missionPoint()));
+await page.screenshot({ path: `${out}/map.png` });
+const t0 = await G(() => window.__GAME__.living.time);
+await page.waitForTimeout(1500);
+check('world keeps ticking with map open', (await G(() => window.__GAME__.living.time)) > t0);
+const box = await page.locator('#evMap canvas').boundingBox();
+await page.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.3); await page.waitForTimeout(300);
+check('map click sets a waypoint with a 3D beacon', await G(() => { const m = window.__GAME__.living.map; return !!m.waypoint && m.beacon.visible && m.beacon.parent === window.__GAME__.scene; }));
+check('waypoint on HUD markers', await G(() => window.__GAME__.living.markers([]).some((x) => x.type === 'waypoint')));
+await page.screenshot({ path: `${out}/waypoint-map.png` });
+await page.keyboard.press('KeyM'); await page.waitForTimeout(200);
+await G(() => { const g = window.__GAME__, w = g.living.map.waypoint; g.player.position.set(w.x + 90, w.y + 40, w.z + 90); g.player.yaw = Math.atan2(90, 90); });
+await page.waitForTimeout(800);
+await page.screenshot({ path: `${out}/waypoint-world.png` });
+await G(() => { const g = window.__GAME__, w = g.living.map.waypoint; g.player.position.set(w.x + 5, w.y + 2, w.z); });
+await page.waitForTimeout(500);
+check('reaching the waypoint clears it', await G(() => !window.__GAME__.living.map.waypoint && !window.__GAME__.living.map.beacon.visible));
+await page.keyboard.press('KeyM'); await page.waitForTimeout(200);
+await page.keyboard.press('KeyM'); await page.waitForTimeout(200);
+check('M closes map', await G(() => !window.__GAME__.living.map.open && window.__GAME__.state === 'playing'));
+await G(() => { const g = window.__GAME__, e = g.missions.accepted.ev; g.player.position.set(e.pos.x + 8, e.pos.y + 3, e.pos.z + 8); });
+await page.waitForTimeout(2500);
+const st = await G(() => window.__GAME__.missions.accepted?.ev.state);
+console.log('side job state at site:', st);
+check('reaching the side job engages it', st === 'active' || st === 'awaiting');
+if (st === 'active') {
+  await page.keyboard.press('KeyL'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(200);
+  check('cannot accept another while a job runs', await G(() => window.__GAME__.missions.accepted?.kind === 'event'));
+  await page.keyboard.press('Escape');
+}
+await G(() => { const g = window.__GAME__; g.living.abandon(g.missions.accepted.ev); });
+await page.waitForTimeout(500);
+check('finished side job leaves the board', await G(() => !window.__GAME__.missions.accepted));
+const cIdx = await G(() => { const m = window.__GAME__.missions; m._rollBoard(); let i = m.board.findIndex((e) => e.kind === 'contract'); if (i < 0) { m.board.push({ kind: 'contract', m: m.missions[1], cat: 'contract', title: m.missions[1].title, brief: '', pos: m.player.position.clone().setX(m.player.position.x + 400) }); i = m.board.length - 1; } return i; });
+console.log('accept contract:', await G((i) => window.__GAME__.missions.accept(i), cIdx), await G(() => [window.__GAME__.state, window.__GAME__.missions.accepted?.title, window.__GAME__.missions.busy]));
+await G(() => { const g = window.__GAME__, s = g.missions.site; g.player.position.set(s.x + 20, s.y + 10, s.z); });
+await page.waitForTimeout(800);
+console.log(await G(() => { const m = window.__GAME__.missions; return [m.accepted?.title, m.active?.title, m.site.toArray(), m.player.position.toArray(), window.__GAME__.state]; }));
+check('reaching a contract site starts it', await G(() => !!window.__GAME__.missions.active));
+console.log(errors.length ? errors.slice(0, 5).join('\n') : 'no page errors');
+await browser.close();
+process.exit(ok.every((x) => x[1]) && !errors.length ? 0 : 1);

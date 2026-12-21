@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx vite:*)",
+      "Bash(node scripts/:*)",
+      "Bash(npm run smoke:*)"
+    ]
+  }
+}

@@ -1,0 +1,189 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Villain bench</title>
+<style>:root{--hud:#bfe8ff}html,body{margin:0;height:100%;overflow:hidden;background:#15181c}#hud{position:absolute;inset:0;pointer-events:none}</style></head>
+<body><div id="hud"></div><script type="module">
+// Villain bench: the real Player + WeaponSystem + FX + Boss framework (src/world/villains) on a flat stub world
+// with a few rooftop boxes and a light enemy manager (drones, shots, _damage like src/enemies.js).
+// Driven by scripts/dev/villains.mjs through window.V.   ?suit=mk3  ?q=high|medium|low|min  ?roofs=1
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SUITS } from '/src/suits.js';
+import { Player } from '/src/player.js';
+import { FX } from '/src/particles.js';
+import { WeaponSystem } from '/src/weapons.js';
+import { quality } from '/src/quality.js';
+import { createVillain, DEFS } from '/src/world/villains/defs.js';
+import { bus } from '/src/world/bus.js';
+
+const q = new URLSearchParams(location.search);
+if (q.get('q')) quality.set(q.get('q'));
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setPixelRatio(1); r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.8;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x232a33);
+scene.fog = new THREE.Fog(0x232a33, 120, 420);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.9); key.position.set(-30, 60, -40); scene.add(key);
+const rim = new THREE.DirectionalLight(0xbfd8ff, 1.0); rim.position.set(30, 20, 40); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x303030, 0.7));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.85 }));
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const grid = new THREE.GridHelper(600, 120, 0x59626e, 0x454c55); grid.position.y = 0.01; scene.add(grid);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2000);
+const view = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 2000);
+const composer = new EffectComposer(r);
+const rp = new RenderPass(scene, camera);
+composer.addPass(rp);
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.35, 0.95));
+composer.addPass(new OutputPass());
+
+// ---- stub world: ground at 0 + rooftop boxes ----
+const boxes = [];
+function addBox(cx, cz, w, d, h) {
+  const b = { min: new THREE.Vector3(cx - w / 2, 0, cz - d / 2), max: new THREE.Vector3(cx + w / 2, h, cz + d / 2) };
+  boxes.push(b);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x5b616b, roughness: 0.8 }));
+  m.position.set(cx, h / 2, cz); scene.add(m);
+}
+if (q.get('roofs') !== '0') for (let i = 0; i < 14; i++) { const a = i / 14 * 6.283 + 0.2, rr = 70 + (i % 3) * 22; addBox(Math.cos(a) * rr, Math.sin(a) * rr, 18 + (i % 4) * 4, 18 + (i % 3) * 5, 20 + (i * 7) % 28); }
+const inBox = (p) => boxes.some((b) => p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z);
+const world = {
+  supportHeight: (x, z) => { let h = 0; for (const b of boxes) if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z) h = Math.max(h, b.max.y); return h; },
+  groundHeight: () => 0, isWater: () => false,
+  solid: { near: () => boxes }, pointInSolid: inBox,
+  raycast(o, d, maxT) {
+    let best = null;
+    if (d.y < -1e-4) { const t = -o.y / d.y; if (t >= 0 && t <= maxT) best = t; }
+    for (const b of boxes) {
+      let t0 = 0, t1 = maxT;
+      for (const ax of ['x', 'y', 'z']) {
+        if (Math.abs(d[ax]) < 1e-8) { if (o[ax] < b.min[ax] || o[ax] > b.max[ax]) { t0 = Infinity; break; } continue; }
+        let a = (b.min[ax] - o[ax]) / d[ax], c = (b.max[ax] - o[ax]) / d[ax];
+        if (a > c) [a, c] = [c, a];
+        t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+        if (t0 > t1) break;
+      }
+      if (t0 <= t1 && t0 < (best ?? Infinity)) best = t0;
+    }
+    return best;
+  },
+};
+
+// ---- enemy manager stub (same contract as src/enemies.js for what the villains use) ----
+const fx = new FX(scene);
+fx.setBudget?.(quality.p.particles); fx.setMaxLights?.(quality.p.fxLights);
+const log = [];
+const hud = { jarvis: (t, who) => log.push({ ev: 'jarvis', who, t }), hitmarker() {}, alert: (t) => log.push({ ev: 'alert', t }), damageFlash() {}, showBoss() {}, hideBoss() {}, setBoss() {} };
+const shotGeo = new THREE.SphereGeometry(0.45, 8, 8), shotMat = new THREE.MeshBasicMaterial({ color: 0xff7a30, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+const eshots = []; for (let i = 0; i < 40; i++) { const m = new THREE.Mesh(shotGeo, shotMat); m.visible = false; scene.add(m); eshots.push({ mesh: m, vel: new THREE.Vector3(), life: 0 }); }
+const droneGeo = new THREE.OctahedronGeometry(1.4, 1), droneMat = new THREE.MeshStandardMaterial({ color: 0x474f5c, metalness: 0.85, roughness: 0.35 });
+const enemies = {
+  list: [], onKill: null, kills: [],
+  fireShot(from, dir, speed, damage) { const s = eshots.find((x) => x.life <= 0); if (!s) return; s.mesh.position.copy(from); s.vel.copy(dir).normalize().multiplyScalar(speed); s.life = 5; s.damage = damage; s.mesh.visible = true; },
+  blast() {},
+  spawnDrone(pos) {
+    const g = new THREE.Group(); g.add(new THREE.Mesh(droneGeo, droneMat)); g.position.copy(pos); scene.add(g);
+    const e = { kind: 'drone', label: 'HK DRONE', group: g, alive: true, health: 45, maxHealth: 45, radius: 2.2, position: g.position, shot: 1 + Math.random() * 2, sd: Math.random() < 0.5 ? 1 : -1, takeDamage: (a, h) => enemies._damage(e, a, h), knock() {} };
+    enemies.list.push(e); return e;
+  },
+  _damage(e, amount, hitPos) {   // same flow as EnemyManager._damage
+    if (!e.alive) return;
+    e.health -= amount; e.onHit?.(amount, hitPos);
+    if (hitPos && Math.random() < 0.6) fx.sparks(hitPos.clone());
+    if (e.health <= 0) { e.alive = false; fx.explosion(e.position.clone(), 1.4, false); if (e.onDeath) e.onDeath(); else scene.remove(e.group); enemies.kills.push(e.label); enemies.onKill?.(e); }
+  },
+  update(dt) {
+    for (const e of enemies.list) {
+      if (!e.alive || e.kind !== 'drone') continue;
+      const tp = _v.copy(P.position).sub(e.position), dist = tp.length();
+      const want = tp.clone().normalize().multiplyScalar((dist - 60) * 0.6); want.addScaledVector(new THREE.Vector3(-tp.z, 0, tp.x).normalize(), 22 * e.sd);
+      if (want.length() > 38) want.setLength(38);
+      e.position.addScaledVector(want, dt); if (e.position.y < 9) e.position.y = 9; e.group.lookAt(P.position);
+      if ((e.shot -= dt) <= 0) { e.shot = 1.4 + Math.random() * 1.8; const d = P.position.clone().sub(e.position).normalize(); enemies.fireShot(e.position.clone().addScaledVector(d, 2), d, 150, 8); }
+    }
+    for (const s of eshots) { if (s.life <= 0) continue; s.life -= dt; s.mesh.position.addScaledVector(s.vel, dt); if (s.mesh.position.distanceTo(P.position) < 2.2 && !P.dead) { P.takeDamage(s.damage); s.life = 0; } if (s.life <= 0) s.mesh.visible = false; }
+  },
+};
+const _v = new THREE.Vector3();
+
+const P = new Player(scene, camera, world, fx);
+const suitId = q.get('suit') || 'mk3';
+const idx = SUITS.findIndex((s) => s.id === suitId); if (idx > 0) P.switchSuit(idx, true);
+P.group.position.set(0, 0, 0);
+P.onPunch = (at, dir, info) => { let n = 0; for (const e of enemies.list) if (e.alive && e.position.distanceTo(at) < e.radius + 2.2) { enemies._damage(e, 50 * (info?.power ?? 1), at); n++; } return n; };
+const W = new WeaponSystem(scene, P, fx, world, enemies, hud);
+enemies.player = P;
+const keys = new Set(), presses = { 0: false, 2: false }, mouse = { x: 0, y: 0 };
+const input = { firePrimary: false, fireSecondary: false, down: (c) => keys.has(c), consumeMouse: () => { const m = { x: mouse.x, y: mouse.y }; mouse.x = mouse.y = 0; return m; }, takePress: (b) => { const v = presses[b]; presses[b] = false; return v; } };
+
+const V = window.V = {
+  P, W, enemies, scene, r, log, boss: null, pin: true, flyY: 14, aim: true, dealt: 0, taken: 0, fired: {}, events: [], lock: -1, done: [], bossFled: false,
+  hits: { atk: 0 },
+  spawn(id, o = {}) {
+    V.dealt = 0; V.taken = 0; V.fired = {}; V.events.length = 0; V.done.length = 0; V.lock = -1; V.bossFled = false;
+    const def = DEFS[id], ph = o.phase ?? 0;
+    const hpFrac = ph > 0 ? def.phases[ph].from - 0.001 : 1;
+    const b = createVillain(id, { scene, world, fx, hud, enemies, player: P }, { pos: new THREE.Vector3(...(o.pos || [0, o.y ?? 30, -60])), hpFrac, hpK: o.hpK ?? 1, fleeable: !!o.fleeable, onDeath: () => V.done.push('death'), onFlee: () => { V.done.push('flee'); V.bossFled = true; } });
+    const f0 = b.shots.fire.bind(b.shots); b.shots.fire = (k, ...a) => { V.fired[k] = (V.fired[k] || 0) + 1; return f0(k, ...a); };
+    const d0 = b._dealt.bind(b); b._dealt = (d) => { V.dealt += d; d0(d); };
+    V.boss = b; return b;
+  },
+  dispose() { V.boss?.dispose(); V.boss = null; },
+  // keep a phase from auto-advancing during its observation window
+  lockPhase(n) { V.lock = n; },
+  force(n) { const b = V.boss; b.hp = b.maxHp * (n ? b.phases[n].from - 0.001 : 1); b._dealt(0); },
+  tg(out) { return out.copy(V.boss.pos); },
+  step(sec, dt = 1 / 60) {
+    const n = Math.max(1, Math.round(sec / dt));
+    for (let i = 0; i < n; i++) {
+      if (V.pin) { P.group.position.set(0, V.flyY, 0); P.velocity.set(0, 0, 0); P.grounded = false; P.jumping = false; }
+      P.health = P.def.stats.maxHealth; P.dead = false;
+      const b = V.boss;
+      if (b && V.aim && b.alive) { const dx = b.pos.x - P.position.x, dy = b.pos.y - P.position.y, dz = b.pos.z - P.position.z; P.yaw = Math.atan2(-dx, -dz); P.pitch = Math.max(-1.3, Math.min(1.3, -Math.atan2(dy, Math.hypot(dx, dz)))); }
+      P.update(dt, input); W.update(dt, input);
+      enemies.update(dt);
+      if (b) {
+        b.update(dt);
+        if (V.lock >= 0 && b.alive && b.phase === V.lock) { const nx = V.lock + 1 < b.phases.length ? b.phases[V.lock + 1].from : 0; if (b.hpF < nx + 0.03) b.hp = b.maxHp * (nx + 0.06); }
+      }
+      fx.update(dt, camera);
+    }
+  },
+  hold(b, on) { if (b === 0) input.firePrimary = on; else input.fireSecondary = on; if (on) presses[b] = true; },
+  press(b) { presses[b] = true; if (b === 0) input.firePrimary = true; else input.fireSecondary = true; V.step(1 / 60); if (b === 0) input.firePrimary = false; else input.fireSecondary = false; },
+  key(code) { keys.add(code); V.step(1 / 60); keys.delete(code); },
+  melee() { const b = V.boss; enemies._damage(b.c, 50, b.pos.clone()); },   // the main.js punch path (enemies._damage)
+  state() {
+    const b = V.boss; if (!b) return null;
+    const bar = document.getElementById('vilBar');
+    return {
+      phase: b.phase, name: b.ph.name, st: b.s?.st, hp: Math.round(b.hp), maxHp: b.maxHp, alive: b.alive, fled: b.fled, armor: +b.armor.toFixed(2), expo: b.expo, tag: b.tag, cloak: +(b.cloak || 0).toFixed(2),
+      pos: b.pos.toArray().map((v) => Math.round(v)), speed: Math.round(b.vel.length()), minions: b.minionsAlive(), parts: b.partList.map((p) => p.id + ':' + (p.dead ? 'x' : Math.round(p.hp))).join(' '),
+      cHealth: Math.round(b.c.health), bar: bar ? { display: bar.style.display, w: bar.querySelector('.f').style.width, st: bar.querySelector('.st').textContent, s: bar.querySelector('.s').textContent } : null,
+      listed: enemies.list.includes(b.c), aura: b.aura.visible,
+    };
+  },
+  mem() { return { geoms: r.info.memory.geometries, tex: r.info.memory.textures, kids: scene.children.length, list: enemies.list.length, progs: r.info.programs?.length }; },
+  render(views = ['game', 'boss'], o = {}) {
+    composer.render(); r.setScissorTest(true);
+    const n = views.length, w = Math.floor(innerWidth / n), b = V.boss;
+    views.forEach((v, i) => {
+      let cam = camera;
+      if (v === 'boss' && b) { const d = o.dist ?? 16, a = o.ang ?? 0.8; view.fov = 40; view.position.set(b.pos.x + Math.sin(a) * d, b.pos.y + d * 0.25, b.pos.z + Math.cos(a) * d); view.lookAt(b.pos); cam = view; }
+      else if (v === 'duel' && b) { view.fov = 50; view.position.set(8, V.flyY + 6, 24); view.lookAt(b.pos.x * 0.5, (b.pos.y + V.flyY) * 0.5, b.pos.z * 0.5); cam = view; }
+      else if (typeof v === 'object') { view.fov = v.fov || 40; view.position.set(...v.pos); view.lookAt(...v.at); cam = view; }
+      cam.aspect = w / innerHeight; cam.updateProjectionMatrix(); rp.camera = cam;
+      r.setViewport(i * w, 0, w, innerHeight); r.setScissor(i * w, 0, w, innerHeight); composer.render();
+    });
+    r.setScissorTest(false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  },
+  bus: bus,
+};
+bus.on('villain:phase', (e) => V.events.push('phase:' + e.phase)); bus.on('villain:defeat', () => V.events.push('defeat')); bus.on('villain:flee', () => V.events.push('flee'));
+V.flyY = 14; P.group.position.y = 14; V.step(0.8);
+window.ready = true;
+</script></body></html>

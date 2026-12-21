@@ -1,0 +1,74 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Armor check</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#1a1d22}</style></head>
+<body><script type="module">
+// Validation sheet: /dev/armorcheck.html?suit=mk3&view=front|back|side|persp|helmet|chest|hand|knee|foot&pose=rest|bend|fist|punch
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SUITS, buildSuit } from '/src/suits.js';
+import { articulate, handPose, Assembly } from '/src/armor/rig.js';
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true });
+r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.9; r.shadowMap.enabled = true;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x2a2e34);
+scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.8;
+const key = new THREE.DirectionalLight(0xfff2e0, 2.4); key.position.set(2, 4, -3); key.castShadow = true; scene.add(key);
+const rim = new THREE.DirectionalLight(0x9fc8ff, 1.2); rim.position.set(-3, 2, 3); scene.add(rim);
+if (q.get('night')) {   // night: dim cold moonlight + sodium street glow, low IBL
+  scene.background = new THREE.Color(0x07090f); scene.environmentIntensity = 0.28;
+  key.color.set(0x8fa8ff); key.intensity = 0.7; rim.color.set(0xff9a4a); rim.intensity = 1.1; r.toneMappingExposure = 1.0;
+}
+const ids = (q.get('suit') || 'mk3').split(',');
+const view = q.get('view') || 'front';
+const pose = q.get('pose') || 'rest';
+const parts = [];
+ids.forEach((id, i) => {
+  const p = buildSuit(SUITS.find((s) => s.id === id));
+  p.root.position.x = (i - (ids.length - 1) / 2) * 1.1;
+  scene.add(p.root);
+  const A = p.arms, L = p.legs;
+  if (pose === 'bend') {
+    A.right.shoulder.rotation.set(-1.2, 0, -0.5); A.right.elbow.rotation.x = -1.9;
+    A.left.shoulder.rotation.set(-0.4, 0, 1.3); A.left.elbow.rotation.x = -1.2;
+    L.left.hip.rotation.x = 1.3; L.left.knee.rotation.x = -1.9; L.left.ankle.rotation.x = 0.4;
+    L.right.hip.rotation.x = -0.4; L.right.knee.rotation.x = -0.6;
+    p.head.rotation.set(0.25, 0.6, 0);
+    handPose(A.right, 'fist'); handPose(A.left, 'open');
+  } else if (pose === 'fist') { handPose(A.right, 'fist'); handPose(A.left, 'point'); }
+  else if (pose === 'punch') { A.right.shoulder.rotation.set(-1.5, 0, 0.05); A.right.elbow.rotation.x = -0.05; handPose(A.right, 'fist'); A.left.shoulder.rotation.set(0.4, 0, 0.3); A.left.elbow.rotation.x = -1.7; handPose(A.left, 'fist'); p.torso.rotation.y = -0.35; }
+  else { handPose(A.right, 'relaxed'); handPose(A.left, 'relaxed'); const ab = +(q.get('ab') || 0); A.right.shoulder.rotation.z = ab; A.left.shoulder.rotation.z = -ab; const lg = +(q.get('lg') || 0); L.right.hip.rotation.z = lg; L.left.hip.rotation.z = -lg; L.right.ankle.rotation.z = -lg; L.left.ankle.rotation.z = lg; }
+  articulate(p);
+  if (q.get('asm')) { const a = new Assembly(p); a.set(+q.get('asm')); }
+  parts.push(p);
+});
+let n = 0; parts[0].root.traverse((o) => { if (o.isMesh) n++; });
+let pivots = 0; parts[0].root.traverse((o) => { if (!o.isMesh && o !== parts[0].root) pivots++; });
+window.info = { meshes: n, pivots };
+const aspect = innerWidth / innerHeight;
+const ortho = ['front', 'back', 'side'].includes(view);
+const H = +(q.get("h") || 2.1);
+const cam = ortho ? new THREE.OrthographicCamera(-H / 2 * aspect, H / 2 * aspect, H / 2, -H / 2, 0.01, 50) : new THREE.PerspectiveCamera(28, aspect, 0.01, 50);
+const P0 = parts[0];
+const at = (o, y = 0) => o.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, y, 0));
+const shots = {
+  front: [[0, 1.0, -6], [0, 1.0, 0]], back: [[0, 1.0, 6], [0, 1.0, 0]], side: [[6, 1.0, 0], [0, 1.0, 0]],
+  persp: [[2.4, 1.6, -3.6], [0, 1.0, 0]],
+  helmet: [null, null, () => { const h = at(P0.head, 0.1); return [h.clone().add(new THREE.Vector3(0.25, 0.05, -0.55)), h]; }],
+  chest: [null, null, () => { const c = at(P0.reactor); return [c.clone().add(new THREE.Vector3(0.3, 0.1, -0.8)), c]; }],
+  hand: [null, null, () => { const c = at(P0.arms.right.hand, -0.08); return [c.clone().add(new THREE.Vector3(0.35, 0.05, -0.25)), c]; }],
+  elbow: [null, null, () => { const c = at(P0.arms.right.elbow); return [c.clone().add(new THREE.Vector3(0.5, 0.1, -0.4)), c]; }],
+  shoulder: [null, null, () => { const c = at(P0.arms.right.shoulder, -0.05); return [c.clone().add(new THREE.Vector3(0.5, 0.15, -0.4)), c]; }],
+  knee: [null, null, () => { const c = at(P0.legs.right.knee); return [c.clone().add(new THREE.Vector3(0.45, 0.1, -0.55)), c]; }],
+  foot: [null, null, () => { const c = at(P0.legs.right.ankle, -0.05); return [c.clone().add(new THREE.Vector3(0.45, 0.15, -0.45)), c]; }],
+};
+scene.updateMatrixWorld(true);
+const s = shots[view];
+const [pos, look] = s[2] ? s[2]() : [new THREE.Vector3(...s[0]), new THREE.Vector3(...s[1])];
+if (ids.length > 1 && ortho) { const k = ids.length * 0.55; cam.left *= k; cam.right *= k; cam.top *= k; cam.bottom *= k; cam.updateProjectionMatrix(); }
+cam.position.copy(pos); cam.lookAt(look);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a3e44 })); floor.receiveShadow = true; scene.add(floor);
+r.render(scene, cam);
+window.done = true;
+</script></body></html>
