@@ -28,7 +28,7 @@ const GRAV = 28;
 const _list = [];
 const NO_SWARM = { units: [], blast() {}, activeCount: 0 };
 
-export const isCriminal = (e) => !!e && e.alive && e.pool === 'thug' && !e.inside && !e.ally && !e.arrested && e.group?.visible !== false;
+export const isCriminal = (e) => !!e && e.alive && e.pool === 'thug' && !e.wanted && !e.inside && !e.ally && !e.arrested && e.group?.visible !== false;   // wanted-system police / soldiers are never Hulk's targets
 
 export class RoamFront {
   constructor({ scene, world, fx, enemies, havoc, gate, foeOk, brain }) {

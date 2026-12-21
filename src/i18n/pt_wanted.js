@@ -1,0 +1,23 @@
+// Portuguese strings for src/world/wanted (core + HUD). English source -> pt.
+export default {
+  'PURSUIT': 'PERSEGUIÇÃO',
+  'SEARCHING': 'PROCURANDO',
+  'WIDE SEARCH': 'BUSCA AMPLA',
+  'STANDING DOWN': 'RECUANDO',
+  'CLEAR': 'LIVRE',
+  'AIR SUPPORT INBOUND': 'APOIO AÉREO A CAMINHO',
+  'MILITARY RESPONSE': 'RESPOSTA MILITAR',
+  'S.H.I.E.L.D. DEPLOYED': 'S.H.I.E.L.D. MOBILIZADA',
+  'MAXIMUM THREAT': 'AMEAÇA MÁXIMA',
+  'All units, suspect is hostile. Pursue and apprehend.': 'Todas as unidades, o suspeito é hostil. Persigam e capturem.',
+  'Dispatch: suspect armed and dangerous. Air support requested, set a roadblock.': 'Central: suspeito armado e perigoso. Apoio aéreo solicitado, montem um bloqueio.',
+  'Military response authorised. Fighters scrambled, SWAT and armour moving in.': 'Resposta militar autorizada. Caças acionados, SWAT e blindados a caminho.',
+  'S.H.I.E.L.D. has taken command. Agents Romanoff and Barton are inbound.': 'A S.H.I.E.L.D. assumiu o comando. Agentes Romanoff e Barton a caminho.',
+  'Maximum threat. All assets. Engage with extreme prejudice.': 'Ameaça máxima. Todos os recursos. Engajar sem piedade.',
+  'Suspect lost. All units search the last known position.': 'Suspeito perdido. Todas as unidades, busquem na última posição conhecida.',
+  'Widen the search perimeter.': 'Ampliem o perímetro de busca.',
+  'Contact timed out. Units, stand down in sequence.': 'Contato perdido. Unidades, recuem em sequência.',
+  'Suspect is back in sight! Resume pursuit!': 'Suspeito à vista de novo! Retomar a perseguição!',
+  'Stand down, level lowered. Hold positions.': 'Recuar, nível reduzido. Mantenham posições.',
+  'DISPATCH': 'CENTRAL',
+};

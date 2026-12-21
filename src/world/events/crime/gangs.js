@@ -68,7 +68,7 @@ export function empower(mgr, id, amount, why = 'unanswered operation') {
 // ---- gang vehicles: shared body tint + a few shared boxes (side stripes, roof stripe, cargo rack) on the pooled car
 const BODY_M = {}, DECO_M = {};
 const SIDE = new THREE.BoxGeometry(0.06, 0.2, 3.7), ROOF = new THREE.BoxGeometry(0.34, 0.05, 2.1), RACK = new THREE.BoxGeometry(1.5, 0.1, 0.95);
-const BASE_CHILDREN = 8;             // body, cabin, 2 lights, 4 wheels (see Actors.car)
+const BASE_CHILDREN = 12;            // body, cabin, 2 lights, 4 wheels + 4 wanted extras (stripe/bars/turret..., see Actors.car)
 export function dressCar(car, id) {
   const G = GANGS[id];
   if (!car || !G) return;

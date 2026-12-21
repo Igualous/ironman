@@ -47,7 +47,17 @@ const CAR_KINDS = {
   moto: { hp: 110, sx: 0.4, sy: 0.9, sz: 0.5, radius: 1.9, mat: new THREE.MeshStandardMaterial({ color: 0x8a1d2a, metalness: 0.6, roughness: 0.4 }) },
   boat: { hp: 320, sx: 1.15, sy: 0.9, sz: 1.7, radius: 5.5, mat: new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0.4, roughness: 0.5 }) },
   military: { hp: 980, sx: 1.2, sy: 1.25, sz: 1.5, radius: 5, mat: new THREE.MeshStandardMaterial({ color: 0x3f4a3c, metalness: 0.6, roughness: 0.55 }) },
+  // wanted-system vehicles (src/world/wanted/ground.js): `x` = extras shown (stripe / light bar / turret), `lights` hides the stock roof lights
+  police: { hp: 300, sx: 1.02, sy: 1, sz: 1.05, radius: 3.5, x: ['stripe', 'bar'], mat: new THREE.MeshStandardMaterial({ color: 0xe4e8ee, metalness: 0.5, roughness: 0.4 }) },
+  swatVan: { hp: 620, sx: 1.2, sy: 1.5, sz: 1.5, radius: 4.8, x: ['bar'], mat: new THREE.MeshStandardMaterial({ color: 0x1e2229, metalness: 0.6, roughness: 0.45 }) },
+  shieldSuv: { hp: 520, sx: 1.12, sy: 1.25, sz: 1.2, radius: 4.2, x: ['bar'], mat: new THREE.MeshStandardMaterial({ color: 0x0a0b0e, metalness: 0.8, roughness: 0.25 }) },
+  milTruck: { hp: 820, sx: 1.25, sy: 1.7, sz: 1.75, radius: 5.6, mat: new THREE.MeshStandardMaterial({ color: 0x505a3e, metalness: 0.4, roughness: 0.65 }) },
+  armored: { hp: 1700, sx: 1.35, sy: 1.5, sz: 1.7, radius: 5.8, x: ['turret'], mat: new THREE.MeshStandardMaterial({ color: 0x3a4332, metalness: 0.6, roughness: 0.5 }) },
 };
+// shared flashing light-bar materials (colour toggled by the wanted system; harmless when nothing flashes them)
+export const BAR = { red: new THREE.MeshBasicMaterial({ color: 0x551111 }), blue: new THREE.MeshBasicMaterial({ color: 0x111155 }) };
+const STRIPE_M = new THREE.MeshStandardMaterial({ color: 0x131c33, roughness: 0.6 });
+const TURRET_M = new THREE.MeshStandardMaterial({ color: 0x23281f, metalness: 0.7, roughness: 0.4 });
 M.tints = {};
 const mesh = (g, m, x, y, z) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); return o; };
 
@@ -167,12 +177,21 @@ export class Actors {
       g.add(mesh(G.body, M.car, 0, 0, 0), mesh(G.cabin, M.carGlass, 0, 0.7, 0.2),
         mesh(G.light, M.siren, -0.5, 1.1, 0.2), mesh(G.light, M.siren, 0.5, 1.1, 0.2));
       for (const [x, z] of [[-1.05, -1.5], [1.05, -1.5], [-1.05, 1.5], [1.05, 1.5]]) g.add(mesh(G.wheel, M.tire, x, -0.35, z));
+      // optional extras (children 8..12), shown per kind: door stripe, light bar halves, roof turret
+      const ex = {
+        stripe: mesh(new THREE.BoxGeometry(2.14, 0.22, 3.2), STRIPE_M, 0, 0.12, 0),
+        barR: mesh(new THREE.BoxGeometry(0.7, 0.16, 0.34), BAR.red, -0.4, 1.12, 0.1),
+        barB: mesh(new THREE.BoxGeometry(0.7, 0.16, 0.34), BAR.blue, 0.4, 1.12, 0.1),
+        turret: new THREE.Group(),
+      };
+      ex.turret.add(mesh(new THREE.BoxGeometry(0.7, 0.35, 0.7), TURRET_M, 0, 0.9, -0.1), mesh(new THREE.BoxGeometry(0.16, 0.16, 1.5), TURRET_M, 0, 0.95, -0.9));
+      for (const k in ex) { ex[k].visible = false; g.add(ex[k]); }
       this.scene.add(g);
       a = {
         kind: 'vehicle', label: 'GETAWAY CAR', group: g, alive: false, health: 0, maxHealth: 0, radius: 3.4,
         position: g.position, heading: 0, speed: 0, pool: 'car', disabled: false, wreck: false,
-        takeDamage: (amt, hit) => this.enemies._damage(a, amt, hit),
-        onDeath: () => { a.wreck = true; a.group.children.forEach((c, i) => { if (i === 0) c.material = M.wreck; }); },
+        takeDamage: (amt, hit) => this.enemies._damage(a, amt, hit), ex,
+        onDeath: () => { a.wreck = true; a.group.children.forEach((c, i) => { if (i === 0) c.material = M.wreck; }); a.ex.stripe.visible = a.ex.barR.visible = a.ex.barB.visible = false; a.ex.turret.visible = false; },
       };
       this.all.add(a);
     }
@@ -181,6 +200,9 @@ export class Actors {
     a.group.scale.set(K.sx, K.sy, K.sz); a.group.rotation.set(0, 0, 0); a.onHit = null; a.parts = null;
     a.group.children[0].material = K.mat || M.car;
     a.group.children[1].material = M.carGlass;
+    const xs = K.x || [];
+    a.ex.stripe.visible = xs.includes('stripe'); a.ex.barR.visible = a.ex.barB.visible = xs.includes('bar'); a.ex.turret.visible = xs.includes('turret');
+    a.group.children[2].visible = a.group.children[3].visible = !xs.includes('bar');
     a.group.rotation.set(0, 0, 0);
     a.group.visible = true;
     this.enemies.list.push(a);

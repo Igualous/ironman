@@ -1,0 +1,22 @@
+// Portuguese strings for src/world/wanted (wanted_ground). English source -> pt.
+export default {
+  'POLICE CAR': 'VIATURA',
+  'SWAT VAN': 'BLINDADO DA SWAT',
+  'ARMORED VEHICLE': 'VEÍCULO BLINDADO',
+  'MILITARY TRUCK': 'CAMINHÃO MILITAR',
+  'SHIELD SUV': 'SUV DA SHIELD',
+  'POLICE OFFICER': 'POLICIAL',
+  'SWAT OPERATOR': 'OPERADOR DA SWAT',
+  'SOLDIER': 'SOLDADO',
+  'SHIELD AGENT': 'AGENTE DA SHIELD',
+  'Suspect located. Officers engaging!': 'Suspeito localizado. Policiais engajando!',
+  'SWAT team deployed.': 'Equipe da SWAT em campo.',
+  'Troops unloading. Weapons free.': 'Tropas desembarcando. Armas liberadas.',
+  'SHIELD agents on target.': 'Agentes da SHIELD no alvo.',
+  'Suspect is airborne! Requesting air support.': 'O suspeito está no ar! Solicitando apoio aéreo.',
+  'Armored unit engaging!': 'Unidade blindada atirando!',
+  'Roadblock in position ahead of the suspect.': 'Bloqueio montado à frente do suspeito.',
+  'Checkpoint established. Hold the line.': 'Barreira montada. Mantenham a linha.',
+  'Agents on the ground. Engaging.': 'Agentes em solo. Engajando.',
+  'Troops deployed. Engaging the target.': 'Tropas em solo. Engajando o alvo.',
+};

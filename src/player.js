@@ -585,6 +585,10 @@ export class Player {
 
     // ---- integrate ----
     this.group.position.addScaledVector(this.velocity, dt);
+    // TAB + A/D: the barrel roll also dashes sideways (quick evasive sidestep);
+    // applied as displacement so the flight velocity/heading stay untouched,
+    // and before the building collision pass so walls still stop it
+    if (this._rollDash) { this.group.position.add(this._rollDash); this._rollDash = null; }
     this.position.x = THREE.MathUtils.clamp(this.position.x, -WORLD_BOUND, WORLD_BOUND);
     this.position.z = THREE.MathUtils.clamp(this.position.z, -WORLD_BOUND, WORLD_BOUND);
     if (this.position.y > CEILING) { this.position.y = CEILING; this.velocity.y = Math.min(0, this.velocity.y); }
@@ -776,6 +780,13 @@ export class Player {
       R.phase = ra.phase;
       const a = ra.a;
       R.angle = a;
+      // side dash: ease-out over the first 55% of the roll (fast burst, then it settles)
+      if (R.dashDir) {
+        const k = Math.min(1, R.t / (R.dur * 0.55));
+        const d = R.dashDist * (1 - Math.pow(1 - k, 3));
+        this._rollDash = (this._rollDash || new THREE.Vector3()).copy(R.dashDir).multiplyScalar(d - R.dashDone);
+        R.dashDone = d;
+      }
       if (R.t >= R.dur) {
         R.active = false; R.phase = 'idle'; R.angle = 0; R.u = 0;
         R.cd = 0.45 + 0.35 * R.weight;
@@ -788,6 +799,13 @@ export class Player {
     R.dir = strafe > 0 ? 1 : -1; R.side = R.dir > 0 ? 'right' : 'left';
     R.dur = THREE.MathUtils.clamp(0.5 + 0.18 * (w - 0.7), 0.5, 0.95);   // light armor snaps around, the Hulkbuster lumbers
     R.base = this.suit.root.rotation.z;
+    // dash direction: horizontal right of the flight path (camera right as fallback)
+    const fwd = _v1.copy(this.velocity); fwd.y = 0;
+    if (fwd.lengthSq() < 1) { this.camera.getWorldDirection(fwd); fwd.y = 0; }
+    fwd.normalize();
+    R.dashDir = new THREE.Vector3(-fwd.z, 0, fwd.x).multiplyScalar(R.dir);   // fwd x up = right
+    R.dashDist = THREE.MathUtils.clamp(11 - 5 * (w - 0.7), 6, 12);   // light suits dart farther, the Hulkbuster shoves over less
+    R.dashDone = 0;
     R.count++;
     this.energy -= 4 + 3 * w;
     audio.servo?.(0.7);

@@ -1274,6 +1274,19 @@ class AudioEngine {
       tail.connect(tf).connect(tg).connect(out);
       nodes.push(n, chop, n2, tail);
       em.level = 0.9;
+    } else if (type === 'jet') {
+      // turbofan: filtered-noise roar + rising turbine whine; em.set(pos, gain, rpm) with rpm 0..1 spools it,
+      // the whine glides with the closing speed (doppler-ish) via em.pitch
+      const n = this._src(this.noise, true), f = this._filter('bandpass', 700, 0.8), ng = this._gain(0.9);
+      n.connect(f).connect(ng).connect(out);
+      const b = this._src(this.brown, true), bf = this._filter('lowpass', 260), bg = this._gain(0.9);
+      b.connect(bf).connect(bg).connect(out);
+      const w = this._osc('sawtooth', 1500), wf = this._filter('bandpass', 1500, 8), wg = this._gain(0.05);
+      w.connect(wf).connect(wg).connect(out);
+      nodes.push(n, b, w);
+      em.jet = { f, w, wf };
+      em.level = 0.8;
+      panner.refDistance = 70;
     } else if (type === 'alarm') {
       // car alarm: alternating two-tone square wail
       const o = this._osc('square', 900), lfo = this._osc('square', 2.2), lg = this._gain(260);
@@ -1308,6 +1321,7 @@ class AudioEngine {
       panner.positionY.setTargetAtTime(pos.y, t, 0.05);
       panner.positionZ.setTargetAtTime(pos.z, t, 0.05);
       out.gain.setTargetAtTime(em.level * gain, t, 0.2);
+      if (em.jet) { const k = 1 + (em.pitch || 0); em.jet.f.frequency.setTargetAtTime((500 + rpm * 900) * k, t, 0.15); em.jet.w.frequency.setTargetAtTime((1100 + rpm * 1500) * k, t, 0.15); em.jet.wf.frequency.setTargetAtTime((1100 + rpm * 1500) * k, t, 0.15); }
       if (em.osc) { em.osc.frequency.setTargetAtTime(45 + rpm * 90, t, 0.2); em.filter.frequency.setTargetAtTime(200 + rpm * 600, t, 0.2); }
     };
     em.stop = () => {
@@ -1319,6 +1333,63 @@ class AudioEngine {
     };
     this.emitters.add(em);
     return em;
+  }
+
+  // ------------------------------------------------------ wanted system
+  // gunshot report for police / military fire: pistol crack, rifle burst crack, heavy thump
+  gunshot(pos = null, kind = 'pistol') {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const heavy = kind === 'heavy', rifle = kind === 'rifle';
+    const s = this._src(this.noise), f = this._filter('bandpass', heavy ? 700 : rifle ? 1500 : 2100, 0.9), g = this._gain();
+    f.frequency.exponentialRampToValueAtTime(heavy ? 160 : 380, t + (heavy ? 0.28 : 0.12));
+    this._env(g.gain, t, 0.001, heavy ? 0.7 : rifle ? 0.5 : 0.42, heavy ? 0.3 : rifle ? 0.16 : 0.12);
+    s.connect(f).connect(g); this._out(g, { pos, wet: heavy ? 0.45 : 0.3, refDist: heavy ? 30 : 20 });
+    s.start(t); s.stop(t + (heavy ? 0.4 : 0.2));
+    const o = this._osc('sine', heavy ? 120 : 190), og = this._gain();
+    o.frequency.exponentialRampToValueAtTime(heavy ? 34 : 55, t + 0.14);
+    this._env(og.gain, t, 0.001, heavy ? 0.6 : 0.3, 0.15);
+    o.connect(og); this._out(og, { pos, wet: 0.2, refDist: 20 });
+    o.start(t); o.stop(t + 0.22);
+  }
+
+  // police radio: key-up squelch, static burst, tail click (own suit-side sound, no position)
+  radio() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const click = this._osc('square', 1500), cg = this._gain();
+    this._env(cg.gain, t, 0.002, 0.07, 0.04);
+    click.connect(cg); this._out(cg, { wet: 0 }); click.start(t); click.stop(t + 0.06);
+    const s = this._src(this.noise), f = this._filter('bandpass', 2600, 1.4), g = this._gain();
+    g.gain.setValueAtTime(0.0001, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.11, t + 0.08);
+    g.gain.setValueAtTime(0.11, t + 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    s.connect(f).connect(g); this._out(g, { wet: 0 }); s.start(t + 0.05); s.stop(t + 0.46);
+    const tail = this._osc('square', 900), tg = this._gain();
+    this._env(tg.gain, t + 0.4, 0.002, 0.05, 0.05);
+    tail.connect(tg); this._out(tg, { wet: 0 }); tail.start(t + 0.4); tail.stop(t + 0.5);
+  }
+
+  // rising sting when the wanted level goes up (pitch and weight grow with the level)
+  wantedUp(level = 1) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, L = Math.max(1, Math.min(5, level));
+    for (let i = 0; i < Math.min(3, 1 + (L >> 1)); i++) {
+      const d = i * 0.13, f0 = 440 + L * 40 + i * 60;
+      const o = this._osc('sawtooth', f0), f = this._filter('lowpass', 1800), g = this._gain();
+      o.frequency.setValueAtTime(f0, t + d);
+      o.frequency.exponentialRampToValueAtTime(f0 * 1.5, t + d + 0.16);
+      this._env(g.gain, t + d, 0.004, 0.13, 0.2);
+      o.connect(f).connect(g); this._out(g, { wet: 0.3 });
+      o.start(t + d); o.stop(t + d + 0.28);
+    }
+    if (L >= 4) {
+      const o = this._osc('sine', 70), g = this._gain();
+      o.frequency.exponentialRampToValueAtTime(34, t + 0.9);
+      this._env(g.gain, t, 0.01, 0.5, 0.9);
+      o.connect(g); this._out(g, { wet: 0.5 }); o.start(t); o.stop(t + 1);
+    }
   }
 
   // ------------------------------------------------------ combat powers
@@ -1570,6 +1641,9 @@ export const GATED = {
   slam: { dur: 0.8, max: 2, gap: 0.1, cull: 1e9, arg: -1 },
   blitz: { dur: 0.8, max: 2, gap: 0.1, cull: 1e9, arg: -1 },
   splash: { dur: 0.6, max: 2, gap: 0.1, cull: 1e9, arg: -1 },
+  gunshot: { dur: 0.4, max: 6, gap: 0.035, cull: 420, arg: 0 },
+  radio: { dur: 0.6, max: 1, gap: 1.2, cull: 1e9, arg: -1 },
+  wantedUp: { dur: 1.2, max: 1, gap: 0.5, cull: 1e9, arg: -1 },
 };
 for (const name of Object.keys(GATED)) {
   const f = AudioEngine.prototype[name];

@@ -239,8 +239,9 @@ export function rollCivilian(r, style = 'any') {
 const THUG_W = [['common', 3], ['robber', 2.5], ['merc', 2.5], ['specialist', 1], ['tech', 1], ['security', 1]];
 export function rollThug(r, kind = null, { tint = null, leader = false } = {}) {
   kind = kind || (tint != null ? 'gang' : leader ? 'armored' : wpick(THUG_W, r));
+  const ROLE = { police: 'security', police2: 'security', swat: 'tech', soldier: 'merc', shield: 'merc' };   // wanted-system looks reuse a body template
   const S = {
-    k: 'thug:' + kind, role: kind, female: kind !== 'armored' && kind !== 'tech' && r() < 0.14,
+    k: 'thug:' + kind, role: ROLE[kind] || kind, female: kind !== 'armored' && kind !== 'tech' && r() < 0.14,
     hs: (0.95 + r() * 0.12) * (kind === 'armored' ? 1.08 : kind === 'specialist' ? 1.0 : 1), bw: (kind === 'armored' ? 1.28 : kind === 'specialist' ? 0.9 : kind === 'merc' ? 1.1 : 0.95) + r() * 0.12,
     skin: pick(SKIN, r), hair: pick(HAIR, r), hairStyle: pick(['short', 'buzz', 'bald', 'side', 'mohawk', 'curly'], r),
     top: pick([0x2a2a2e, 0x3a3a40, 0x4a4036, 0x5a2a2a, 0x2a3a4a], r), bot: pick([0x2a2a2e, 0x35353c, 0x3a4252, 0x4a4036], r), shoe: 0x15110e, jacket: pick(JACKET, r), acc: [], gun: 'pistol', leader, stoop: 0,
@@ -254,11 +255,17 @@ export function rollThug(r, kind = null, { tint = null, leader = false } = {}) {
     case 'security': S.jacket = 0x15161a; S.top = 0xdcdcd6; S.bot = 0x15161a; S.tie = 0x1a1a1e; S.acc.push('shades', 'earpiece'); S.hairStyle = pick(['buzz', 'short', 'bald'], r); S.bw = 1.12 + r() * 0.1; S.gun = 'pistol'; break;
     case 'tech': S.helmet = 0x2b3038; S.visor = pick([0x52d8ff, 0xff5a3c, 0x7dff9a], r); S.top = 0x1f2329; S.vest = 0x2f3640; S.bot = 0x1f2329; S.shoe = 0x15161a; S.plates = 0x3a424c; S.acc.push('pack'); S.gun = 'rifle'; S.bw = 1.12; break;
     case 'armored': S.helmet = pick([0x3a2a2e, 0x2a3036, 0x4a4036], r); S.visor = pick([0xff5a3c, 0xffb02a], r); S.vest = pick([0x4a2a30, 0x2e343c, 0x3a3a2e], r); S.plates = pick([0x5a3a40, 0x4a5058, 0x6a5a3a], r); S.top = 0x24262b; S.bot = 0x24262b; S.shoe = 0x15161a; S.gun = 'heavy'; S.acc.push('pauldrons'); break;
+    case 'police': case 'police2': S.jacket = pick([0x1d2a44, 0x22304e], r); S.top = 0xdfe6ee; S.bot = 0x18233a; S.tie = 0x10151f; S.hat = 0x16203a; S.hairStyle = 'short'; S.female = r() < 0.2; S.acc.push('badge', 'gloves'); S.gun = kind === 'police2' ? 'rifle' : 'pistol'; S.bw = 1.02 + r() * 0.1; S.logo = null; break;
+    case 'swat': S.helmet = 0x1c1f24; S.visor = 0x6ab8ff; S.vest = 0x20242b; S.plates = 0x2a2f37; S.top = 0x17191d; S.bot = 0x1a1c20; S.shoe = 0x0f1012; S.acc.push('pack', 'gloves'); S.gun = 'rifle'; S.bw = 1.18 + r() * 0.08; S.female = false; break;
+    case 'soldier': S.helmet = pick([0x4a5538, 0x555a3c], r); S.vest = pick([0x4a5236, 0x5a5a40], r); S.top = pick([0x5a6340, 0x4f5a3a], r); S.bot = S.top; S.shoe = 0x2a2418; S.acc.push('pouches', 'gloves'); S.gun = 'rifle'; S.bw = 1.12 + r() * 0.08; S.female = r() < 0.12; S.logo = null; break;
+    case 'shield': S.vest = 0x16181c; S.plates = 0x22262c; S.top = 0x0f1013; S.bot = 0x0f1013; S.jacket = 0x0f1013; S.shoe = 0x0a0a0c; S.hairStyle = pick(['short', 'buzz', 'side'], r); S.acc.push('shades', 'earpiece', 'gloves'); S.gun = r() < 0.5 ? 'rifle' : 'pistol'; S.bw = 1.08 + r() * 0.1; S.logo = null; break;
     case 'specialist': S.top = pick([0x1c1c22, 0x3a1a1a], r); S.bot = pick([0x1c1c22, 0x2a2a30], r); S.sash = pick([0xc03a2a, 0x2a6aa0, 0xd8b040], r); S.acc.push('wraps', 'headband'); S.gun = 'baton'; S.mask = r() < 0.35 ? 'lowerface' : null; break;
     default: break;
   }
   if (leader && kind !== 'armored') { S.coat = new THREE.Color(S.gang ?? S.jacket).multiplyScalar(0.7).getHex(); S.acc.push('chain'); S.bw += 0.1; }
-  return faceRoll(S, r);
+  const F = faceRoll(S, r);
+  if (kind === 'police' || kind === 'police2' || kind === 'swat' || kind === 'soldier' || kind === 'shield') F.logo = null;   // wanted looks borrow a body template, not its company logo
+  return F;
 }
 
 // finite look pools: a handful of seeded looks per style, so geometry caches stay small and limbs always match bodies
@@ -564,7 +571,7 @@ function armGeo(S, side, lo) {                         // upper arm hanging from
   a.ell(short ? S.skin : sl, 0, -0.29, 0, 0.044 * s + g, 0.04, 0.044 * s + g);                                       // elbow ball
   a.ell(sl, 0, 0.0, 0, 0.058 * s + g, 0.05, 0.058 * s + g);                                                         // shoulder cap
   if (S.role === 'armored') { a.ell(S.plates, 0, -0.02, 0, 0.08, 0.09, 0.09); a.box(S.plates, 0, -0.17, 0, 0.1, 0.12, 0.1); }
-  if (S.role === 'merc' && !lo) { logo(a, 'nova', sd * 0.062, -0.08, 0, 0.018, S.logo.c1, S.logo.c2); }
+  if (S.role === 'merc' && !lo && S.logo) { logo(a, 'nova', sd * 0.062, -0.08, 0, 0.018, S.logo.c1, S.logo.c2); }
   if (S.role === 'merc' && !lo) a.box(mulHex(S.top, 0.7), sd * 0.062, -0.08, 0, 0.012, 0.06, 0.06);
   return a.done();
 }

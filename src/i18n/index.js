@@ -30,6 +30,10 @@ import heroes from './pt_heroes.js';
 import progress from './pt_progress.js';
 import bigevents from './pt_bigevents.js';
 import jarvis from './pt_jarvis.js';
+import wanted from './pt_wanted.js';
+import wantedGround from './pt_wanted_ground.js';
+import wantedAir from './pt_wanted_air.js';
+import wantedHeroes from './pt_wanted_heroes.js';
 
 const KEY = 'ironman.lang';
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
@@ -45,7 +49,7 @@ function addDict(d) {
     } else exact.set(key, d[k]);
   }
 }
-for (const d of [PT, PT_STORY, PT_WORLD, camp, m12, m34, m56, m78, c2a, c2b, c2c, extra, c3, crimes, gangops, villains, heroes, progress, bigevents, acts, jarvis]) addDict(d);
+for (const d of [PT, PT_STORY, PT_WORLD, camp, m12, m34, m56, m78, c2a, c2b, c2c, extra, c3, crimes, gangops, villains, heroes, progress, bigevents, acts, jarvis, wanted, wantedGround, wantedAir, wantedHeroes]) addDict(d);
 
 // dev aid: in pt mode, untranslated text seen in the DOM is collected in window.__i18nMiss
 const MISS = typeof window !== 'undefined' ? (window.__i18nMiss = new Set()) : null;

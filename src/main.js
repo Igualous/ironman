@@ -12,6 +12,7 @@ import { SUITS, SUIT_KEYS, buildSuit, prebuildSuits } from './suits.js';
 import { Player } from './player.js';
 import { FX } from './particles.js';
 import { EnemyManager, pointHitEnemy } from './enemies.js';
+import { createWanted } from './world/wanted/index.js';   // GTA-style 5-level wanted system (?nowanted disables)
 import { createHeroes } from './world/heroes/index.js';   // Free Roam heroes (Cap / Thor / Widow / Hawkeye on routines)
 import { WeaponSystem } from './weapons.js';
 import { MissionManager } from './missions.js';
@@ -132,7 +133,7 @@ const nextFrame = () => new Promise((r) => setTimeout(r, 0));
 
 const hud = new HUD();
 const input = new Input(renderer.domElement);
-let env, world, fx, player, enemies, weapons, missions, signals, traffic, crowd, heli, tower, havoc, living, acts, heroes;
+let env, world, fx, player, enemies, weapons, missions, signals, traffic, crowd, heli, tower, havoc, living, acts, heroes, wanted;
 const showcase = { group: new THREE.Group(), suit: null, y: 165, pos: new THREE.Vector3() };
 
 let state = 'loading';
@@ -197,6 +198,7 @@ async function boot() {
       sink: { rnd: (n) => { try { storySave.data.rnd += n; storySave.write(); } catch { /* story save unavailable */ } } } });
   }
   heroes = createHeroes({ scene, world, enemies, player, fx, hud, camera, living, active: () => state !== 'story' });
+  wanted = createWanted({ scene, world, enemies, player, fx, hud, weapons, traffic, crowd, havoc, living, heroes, camera, quality, active: () => state === 'playing' });
   enemies.invasion.havoc = havoc;   // the Hulk front knocks cars / people around
   // destroyed geometry is not solid: the Leviathan carves craters (GPU discard) into a
   // facade without touching its AABB, so the flight collision asks the crater list
@@ -308,6 +310,7 @@ async function boot() {
   const q = new URLSearchParams(location.search);
   if (q.get('story')) {
     state = 'story';
+    wanted?.reset();
     hud.showScreen(null);
     story.startMission(q.get('story'), q.get('cp'));
   }
@@ -317,7 +320,7 @@ async function boot() {
 
   if (import.meta.env.DEV) {
     window.__ARMOR__ = armorPoolStats;
-    window.__GAME__ = { input, audio, heroes, acts, living, story, storySave, player, enemies, weapons, missions, world, scene, camera, env, traffic, crowd, renderer, quality, fx, hud, heli, tower, havoc, get composer() { return composer; }, get bay() { return bay; }, get hall() { return hall; }, get hallActive() { return hallActive; }, get bayActive() { return bayActive; }, get state() { return state; }, towerApi: { openArmory, confirmArmory, armoryStep, ride: (to) => tower.ride(to, player) } };
+    window.__GAME__ = { input, audio, heroes, wanted, acts, living, story, storySave, player, enemies, weapons, missions, world, scene, camera, env, traffic, crowd, renderer, quality, fx, hud, heli, tower, havoc, get composer() { return composer; }, get bay() { return bay; }, get hall() { return hall; }, get hallActive() { return hallActive; }, get bayActive() { return bayActive; }, get state() { return state; }, towerApi: { openArmory, confirmArmory, armoryStep, ride: (to) => tower.ride(to, player) } };
   }
 }
 
@@ -799,6 +802,7 @@ function setupModeHub() {
   document.getElementById('modeStory').addEventListener('click', () => {
     audio.init(); audio.ui(900);
     state = 'story';
+    wanted?.reset();
     jarvisVoice.stop();   // Free Roam JARVIS never talks over the Story dialogue
     hud.showScreen(null);
     story.enter();
@@ -887,6 +891,7 @@ async function showMark1Showcase() {
 }
 
 function returnToHub() {
+  wanted?.reset();
   state = 'menu';
   hud.showScreen('menuScreen');
   setMenuPanel(null);
@@ -961,6 +966,7 @@ async function launch() {
   await hud.bootSequence(player.def.name);
   await warm;
   state = 'playing';
+  wanted?.reset();
   hud.setActive(true);
   audio.hudOn();
   input.requestLock();
@@ -1025,6 +1031,7 @@ function quitToMenu() {
   hud.setActive(false);
   living?.suspend();
   acts?.suspend();
+  wanted?.reset();
   enemies.clearAll();
   player.respawn();
   player.group.visible = false;
@@ -1040,6 +1047,7 @@ renderer.domElement.addEventListener('click', () => {
 document.getElementById('resumeBtn').addEventListener('click', resume);
 document.getElementById('quitBtn').addEventListener('click', quitToMenu);
 document.getElementById('respawnBtn').addEventListener('click', () => {
+  wanted?.reset();
   player.respawn();
   state = 'playing';
   hud.showScreen(null);
@@ -1278,6 +1286,7 @@ function frame() {
   living?.update(dt);
   acts?.update(dt);
   heroes?.update(dt);
+  wanted?.update(dt);
   havoc.update(dt, player);
   // the armory menu freezes the city outside the hangar (still backdrop)
   if (armory) world.update(dt, elapsed, camera); else simulateCity(dt);
@@ -1310,6 +1319,7 @@ function frame() {
   hud.setCombat(weapons.status());
   let markers = living ? living.markers(missions.markers()) : missions.markers();
   if (acts) markers = acts.markers(markers);
+  if (wanted?.level) markers = wanted.markers(markers);
   hud.updateMarkers(camera, markers, player.position);
   const radar = radarMarkers(markers);
   hud.drawHolo({
