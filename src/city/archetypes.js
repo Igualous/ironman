@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { rectPts, polyPts, chamferPts, roundRectPts, lensPts, dPts, lin, linRGB } from './geobuf.js';
 import { STYLE } from './facade.js';
-import { pickShop, buildShopUnit, signStyle } from './shops.js';
+import { pickShop, buildShopUnit, signStyle, shopVariant, enterableType } from './shops.js';
 
 // ---------------------------------------------------------------------------
 // Extended building library. Each archetype has its own massing, roofline
@@ -72,17 +72,16 @@ export function makeArchetypes(K) {
     const cx0 = rect.x0 + (f.has('w') ? DEP : 0), cx1 = rect.x1 - (f.has('e') ? DEP : 0);
     const cz0 = rect.z0 + (f.has('n') ? DEP : 0), cz1 = rect.z1 - (f.has('s') ? DEP : 0);
     if (cx1 - cx0 < 4 || cz1 - cz0 < 4) return 0;
-    const core = rectPts((cx0 + cx1) / 2, (cz0 + cz1) / 2, cx1 - cx0, cz1 - cz0);
-    S.prism(core, 0, SH, A || fac(STYLE.office, SH, 3, linRGB(0.3, 0.3, 0.3), { litBias: 0 }), { roof: false });
-    colliders.addBox((cx0 + cx1) / 2, 0, (cz0 + cz1) / 2, cx1 - cx0, SH, cz1 - cz0, 'building');
+    // (material first: fac() draws from the city rng, the order must not change)
+    const coreMat = A || fac(STYLE.office, SH, 3, linRGB(0.3, 0.3, 0.3), { litBias: 0 });
     // corner columns + soffits where two shop faces meet
     for (const [fx, fz, x, z] of [['w', 'n', rect.x0, rect.z0], ['e', 'n', rect.x1, rect.z0], ['e', 's', rect.x1, rect.z1], ['w', 's', rect.x0, rect.z1]]) {
       if (!f.has(fx) || !f.has(fz)) continue;
       const sx = x < rect.cx ? 1 : -1, sz = z < rect.cz ? 1 : -1;
       D.add('box', x + sx * 0.5, SH / 2, z + sz * 0.5, 1, SH, 1, C.concrete, DET.matte);
       D.add('box', x + sx * DEP / 2, SH - 0.05, z + sz * DEP / 2, DEP, 0.1, DEP, C.concrete, DET.matte);
-      colliders.addBox(x + sx * 0.5, 0, z + sz * 0.5, 1, SH, 1, 'building');
     }
+    const units = [];
     let prev = null;
     for (const face of faces) {
       const alongX = face === 'n' || face === 's';
@@ -93,30 +92,79 @@ export function makeArchetypes(K) {
       const w = len / n;
       for (let i = 0; i < n; i++) {
         const mid = a0 + (i + 0.5) * w;
-        const type = pickShop(district, rng, prev);
+        let type = pickShop(district, rng, prev);
         prev = type.key;
         if (type.wide && w < 10 && n > 1) continue;
         const yaw = yawOfFace[face];
         const x = alongX ? mid : face === 'e' ? rect.x1 : rect.x0;
         const z = alongX ? (face === 'n' ? rect.z0 : rect.z1) : mid;
         // local +a runs along the face's tangent (cos yaw, -sin yaw)
-        const u = { x, z, yaw, w, h: SH, dep: DEP, type, doorA: (rng() - 0.5) * Math.max(0, w - 4), outdoor, seed: rng() };
-        u.rng = mulberry(Math.floor(u.seed * 1e9));
-        K.stream.add(x, z, (B) => { u.rng = mulberry(Math.floor(u.seed * 1e9)); buildShopUnit(B, u); });
-        // lettering on the fascia
-        const nx = Math.sin(yaw), nz = Math.cos(yaw);
-        const txt = type.name;
-        sign(txt, signStyle(type), x + nx * 0.31, SH - 1.15 / 2, z + nz * 0.31, 0.82, yaw, { maxW: w * 0.86, glow: type.signGlow, night: 0.8 });
-        if (type.blade) {
-          const tx = Math.cos(yaw), tz = -Math.sin(yaw);
-          const bxp = x + tx * (w / 2 - 0.6) + nx * 1.2, bzp = z + tz * (w / 2 - 0.6) + nz * 1.2;
-          sign(txt, { ...signStyle(type), bg: '#1a1a1a' }, bxp, SH + 2.6, bzp, 1.0, yaw + Math.PI / 2, { maxW: 4.5, glow: 2.4 });
-          D.add('box', bxp, SH + 2.6, bzp, 0.15, 1.3, 4.6, linRGB(0.1, 0.1, 0.1), DET.metal, yaw + Math.PI / 2);
-        }
-        K.storefronts.push(alongX ? [mid - w / 2, z + nz * 3, mid + w / 2, z + nz * 3] : [x + nx * 3, mid - w / 2, x + nx * 3, mid + w / 2]);
-        K.shopCount++;
-        K.shopTypes.add(type.key);
+        const u = { x, z, yaw, w, h: SH, dep: DEP, type, doorA: (rng() - 0.5) * Math.max(0, w - 4), outdoor, seed: rng(), face, district };
+        // banks / repair garages replace a few picks (seeded, no extra rng draws: the city layout stays the same)
+        type = u.type = shopVariant(type, u.seed, district, w);
+        units.push(u);
       }
+    }
+    // Walk-in shops: at most one unit per podium gets a real room carved back
+    // into the core (glass front, a door that opens, full interior).
+    const coreD = (face) => (face === 'n' || face === 's' ? cz1 - cz0 : cx1 - cx0);
+    let nEnter = 0;
+    for (const u of units) {
+      if (nEnter >= 1 || !enterableType(u.type) || u.w < 7 || u.h < 4.3) continue;
+      if (((u.seed * 7919) % 1) > ENTER_CHANCE) continue;
+      const extra = Math.min(7, coreD(u.face) - 4.5);
+      if (extra < 3) continue;
+      u.dep = DEP + extra;
+      u.enter = true;
+      u.doorW = 2.4;
+      u.doorA = Math.max(-u.w / 2 + 2, Math.min(u.w / 2 - 2, u.doorA));
+      nEnter++;
+    }
+    // core massing minus the carved rooms
+    const coreRect = { x0: cx0, x1: cx1, z0: cz0, z1: cz1 };
+    const holes = units.filter((u) => u.enter).map((u) => unitRect(u, 0.5, -u.dep, -DEP + 0.01));
+    for (const r of subtractRects(coreRect, holes)) S.prism(rectPts((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2, r.x1 - r.x0, r.z1 - r.z0), 0, SH, coreMat, { roof: false });
+    // solids: the whole podium footprint (shop fronts are glass, never walk-through) minus each
+    // walk-in room and its doorway; the door itself is a separate collider the runtime toggles
+    const solidHoles = [];
+    for (const u of units) {
+      if (!u.enter) continue;
+      solidHoles.push(unitRect(u, 0.5, -u.dep, -0.22));
+      solidHoles.push(unitRect(u, 0, -0.23, 0.02, u.doorA - u.doorW / 2, u.doorA + u.doorW / 2));
+    }
+    for (const r of subtractRects({ x0: rect.x0, x1: rect.x1, z0: rect.z0, z1: rect.z1 }, solidHoles)) {
+      colliders.addBox((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2, r.x1 - r.x0, SH, r.z1 - r.z0, 'building');
+    }
+    for (const u of units) {
+      const { type, x, z, yaw, w } = u;
+      u.rng = mulberry(Math.floor(u.seed * 1e9));
+      if (u.enter) {
+        const ceil = SH - 1.15 - 0.1, top = Math.min(ceil, 2.86);
+        u.ceilY = ceil; u.doorTop = top;
+        const room = unitRect(u, 0.5, -u.dep, -0.22);
+        colliders.addBox((room.x0 + room.x1) / 2, ceil, (room.z0 + room.z1) / 2, room.x1 - room.x0, SH - ceil, room.z1 - room.z0, 'building');
+        const dr = unitRect(u, 0, -0.23, 0.02, u.doorA - u.doorW / 2, u.doorA + u.doorW / 2);
+        colliders.addBox((dr.x0 + dr.x1) / 2, top, (dr.z0 + dr.z1) / 2, dr.x1 - dr.x0, SH - top, dr.z1 - dr.z0, 'building');
+        u.door = colliders.addBox((dr.x0 + dr.x1) / 2, 0, (dr.z0 + dr.z1) / 2, dr.x1 - dr.x0, top, dr.z1 - dr.z0, 'door');
+        u.id = K.shopUnits.length;
+        K.shopUnits.push(u);
+      }
+      K.stream.add(x, z, (B) => { u.rng = mulberry(Math.floor(u.seed * 1e9)); buildShopUnit(B, u); });
+      // lettering on the fascia
+      const nx = Math.sin(yaw), nz = Math.cos(yaw);
+      const txt = type.name;
+      sign(txt, signStyle(type), x + nx * 0.31, SH - 1.15 / 2, z + nz * 0.31, 0.82, yaw, { maxW: w * 0.86, glow: type.signGlow, night: 0.8 });
+      if (type.blade) {
+        const tx = Math.cos(yaw), tz = -Math.sin(yaw);
+        const bxp = x + tx * (w / 2 - 0.6) + nx * 1.2, bzp = z + tz * (w / 2 - 0.6) + nz * 1.2;
+        sign(txt, { ...signStyle(type), bg: '#1a1a1a' }, bxp, SH + 2.6, bzp, 1.0, yaw + Math.PI / 2, { maxW: 4.5, glow: 2.4 });
+        D.add('box', bxp, SH + 2.6, bzp, 0.15, 1.3, 4.6, linRGB(0.1, 0.1, 0.1), DET.metal, yaw + Math.PI / 2);
+      }
+      const alongX = u.face === 'n' || u.face === 's';
+      const mid = alongX ? x : z;
+      K.storefronts.push(alongX ? [mid - w / 2, z + nz * 3, mid + w / 2, z + nz * 3] : [x + nx * 3, mid - w / 2, x + nx * 3, mid + w / 2]);
+      K.shopCount++;
+      K.shopTypes.add(type.key);
     }
     return SH;
   }
@@ -751,6 +799,35 @@ export function makeArchetypes(K) {
 }
 
 // small deterministic PRNG for per-unit streamed geometry
+// ---------------------------------------------------------------------------
+// shop-unit geometry helpers (axis-aligned faces only)
+// ---------------------------------------------------------------------------
+const ENTER_CHANCE = 0.45;
+// world AABB of a unit-local box: a along the facade, o outward (negative = inside)
+export function unitRect(u, inset, o0, o1, a0 = -u.w / 2 + inset, a1 = u.w / 2 - inset) {
+  const nx = Math.sin(u.yaw), nz = Math.cos(u.yaw), tx = Math.cos(u.yaw), tz = -Math.sin(u.yaw);
+  const xs = [], zs = [];
+  for (const a of [a0, a1]) for (const o of [o0, o1]) { xs.push(u.x + tx * a + nx * o); zs.push(u.z + tz * a + nz * o); }
+  return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+}
+// rectangle minus a list of holes -> disjoint rectangles covering the rest
+export function subtractRects(r, holes) {
+  let out = [r];
+  for (const h of holes) {
+    const next = [];
+    for (const p of out) {
+      if (h.x1 <= p.x0 || h.x0 >= p.x1 || h.z1 <= p.z0 || h.z0 >= p.z1) { next.push(p); continue; }
+      const ix0 = Math.max(p.x0, h.x0), ix1 = Math.min(p.x1, h.x1);
+      if (h.x0 > p.x0) next.push({ x0: p.x0, x1: ix0, z0: p.z0, z1: p.z1 });
+      if (h.x1 < p.x1) next.push({ x0: ix1, x1: p.x1, z0: p.z0, z1: p.z1 });
+      if (h.z0 > p.z0) next.push({ x0: ix0, x1: ix1, z0: p.z0, z1: Math.max(p.z0, h.z0) });
+      if (h.z1 < p.z1) next.push({ x0: ix0, x1: ix1, z0: Math.min(p.z1, h.z1), z1: p.z1 });
+    }
+    out = next.filter((q) => q.x1 - q.x0 > 0.01 && q.z1 - q.z0 > 0.01);
+  }
+  return out;
+}
+
 export function mulberry(a) {
   return () => {
     a |= 0; a = (a + 0x6D2B79F5) | 0;

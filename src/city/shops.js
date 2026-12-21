@@ -1,4 +1,5 @@
 import { lin, linRGB } from './geobuf.js';
+import { buildRoom } from './shopRooms.js';
 
 // ---------------------------------------------------------------------------
 // Storefront catalogue. Each model is a distinct shop (all brands invented
@@ -42,10 +43,28 @@ export const SHOP_TYPES = [
   { key: 'casaverde', name: 'CASA VERDE', sub: 'plant co.', cat: 'plants', fascia: 0xe4dccc, pier: 0x3a5a3a, wall: 0xf0ead8, floor: 0xa08060, light: [1, 0.93, 0.8], sign: { fg: '#2e5a32', weight: 700, font: 'Georgia, serif' }, signGlow: 0.6, awning: 'glass', inside: 'plants', outside: 'flowers', frame: 0x3a5a3a },
 ];
 
+// walk-in only variants: never in the district pick lists (so the seeded
+// city layout stays identical), they replace a few picks via shopVariant()
+export const SHOP_EXTRA = [
+  { key: 'harbor', name: 'FIRST HARBOR BANK', cat: 'bank', fascia: 0x16324f, pier: 0xd8d4ca, wall: 0xece6d8, floor: 0xcfc8b8, light: [1, 0.95, 0.86], sign: { fg: '#e6c77a', weight: 700, font: 'Georgia, serif' }, signGlow: 1.2, awning: 'none', inside: 'bank', outside: 'planters', frame: 0x8a7444 },
+  { key: 'boltpiston', name: 'BOLT & PISTON AUTO', sub: 'repair', cat: 'garage', fascia: 0x2a2a2a, pier: 0x5a5a5a, wall: 0xb8b8b0, floor: 0x6a6a66, light: [1, 0.97, 0.9], sign: { fg: '#ffcc00', weight: 900, italic: true }, signGlow: 1.8, awning: 'none', inside: 'garage', outside: 'none', frame: 0x3a3a3a },
+];
+for (const t of SHOP_EXTRA) SHOP_TYPES.push(t);
+
+// categories with a walk-in interior (docs/expansao-spec.md §5.1)
+const WALK_IN = new Set(['tech', 'fashion', 'sports', 'cafe', 'burger', 'restaurant', 'bakery', 'market', 'convenience', 'pharmacy', 'dealer', 'bank', 'garage']);
+export const enterableType = (t) => WALK_IN.has(t.cat);
+export function shopVariant(t, seed, district, w) {
+  const k = (seed * 104729) % 1;
+  if (w >= 9 && (district === 'financial' || district === 'commercial' || district === 'residential') && k < 0.1) return SHOP_BY_KEY.harbor;
+  if ((district === 'industrial' || district === 'suburb') && k < 0.3) return SHOP_BY_KEY.boltpiston;
+  return t;
+}
+
 // which models suit a district (variety per neighbourhood)
 const BY_DISTRICT = {
   financial: ['lumen', 'halvorsen', 'beantheory', 'thread', 'novamoda', 'vista', 'smokehouse', 'kaito', 'copperkettle', 'voltra', 'stride'],
-  commercial: SHOP_TYPES.map((t) => t.key).filter((k) => k !== 'velocity'),
+  commercial: SHOP_TYPES.map((t) => t.key).filter((k) => k !== 'velocity' && k !== 'harbor' && k !== 'boltpiston'),
   residential: ['dailybasket', 'quickstop', 'goldencrust', 'spincycle', 'pageturner', 'petal', 'glow', 'beantheory', 'kaito', 'nonna', 'bigstack', 'pixel', 'casaverde', 'ironpulse'],
   suburb: ['quickstop', 'dailybasket', 'goldencrust', 'glow', 'spincycle'],
   industrial: ['quickstop', 'bigstack', 'smokehouse', 'velocity', 'ironpulse'],
@@ -94,22 +113,25 @@ export function buildShopUnit(B, u) {
   const y0 = 0.16;
   // shell of the unit: floor, back wall (softly self-lit: interior lighting), ceiling + light panels
   bx(0, -DEP / 2, y0 + 0.01, W, 0.02, DEP, floor, GLOSS);
-  bx(0, -DEP + 0.1, H / 2, W, H, 0.2, wall, glow(0.22));
+  bx(0, -DEP + 0.1, H / 2, W, H, 0.2, wall, glow(u.enter ? 0.06 : 0.14));
   for (const s of [-1, 1]) bx(s * (W / 2 - 0.25), -DEP / 2 + 0.15, H / 2, 0.5, H, DEP + 0.3, pier, MATTE);
-  bx(0, -DEP / 2, H - FAS - 0.05, W - 0.9, 0.1, DEP, linRGB(0.85, 0.85, 0.83), glow(0.15));
+  bx(0, -DEP / 2, H - FAS - 0.05, W - 0.9, 0.1, DEP, linRGB(0.85, 0.85, 0.83), glow(u.enter ? 0.04 : 0.1));
   const nl = Math.max(1, Math.floor((W - 1) / 2.6));
+  const rows = u.enter ? Math.max(2, Math.round(DEP / 2.6)) : 2;
   for (let i = 0; i < nl; i++) {
     const a = -W / 2 + 0.45 + (i + 0.5) * ((W - 0.9) / nl);
-    bx(a, -DEP * 0.35, H - FAS - 0.12, 1.1, 0.04, 0.6, lightCol, glow(2.4));
-    bx(a, -DEP * 0.75, H - FAS - 0.12, 1.1, 0.04, 0.6, lightCol, glow(2.4));
+    for (let j = 0; j < rows; j++) bx(a, u.enter ? -DEP * (j + 0.5) / rows : -DEP * (j ? 0.75 : 0.35), H - FAS - 0.12, 1.1, 0.04, 0.6, lightCol, glow(u.enter ? 0.9 : 1.6));
   }
   // fascia band (the sign is mounted on it), soffit
   bx(0, 0.12, H - FAS / 2, W, FAS, 0.34, fascia, MATTE);
   bx(0, -DEP / 2, H - 0.02, W, 0.04, DEP + 0.3, fascia, MATTE);
   // glazing: sill, head, mullions, door
-  const doorW = Math.min(2.2, W * 0.25);
+  const doorW = u.doorW ?? Math.min(2.2, W * 0.25);
+  const doorTop = u.doorTop ?? y0 + 2.45;
   const doorA = u.doorA ?? 0;
-  bx(0, 0.02, y0 + 0.25, W - 1, 0.5, 0.3, frame, METAL);
+  if (u.enter) {   // the sill stops at the doorway
+    for (const [a0, a1] of [[-W / 2 + 0.5, doorA - doorW / 2 - 0.05], [doorA + doorW / 2 + 0.05, W / 2 - 0.5]]) if (a1 - a0 > 0.05) bx((a0 + a1) / 2, 0.02, y0 + 0.25, a1 - a0, 0.5, 0.3, frame, METAL);
+  } else bx(0, 0.02, y0 + 0.25, W - 1, 0.5, 0.3, frame, METAL);
   bx(0, 0.02, H - FAS - 0.06, W - 1, 0.12, 0.16, frame, METAL);
   const gy0 = y0 + 0.5, gy1 = H - FAS - 0.12, gh = gy1 - gy0;
   const segs = [[-W / 2 + 0.5, doorA - doorW / 2], [doorA + doorW / 2, W / 2 - 0.5]];
@@ -120,19 +142,25 @@ export function buildShopUnit(B, u) {
     const nm = Math.floor((a1 - a0) / 2.4);
     for (let k = 1; k <= nm; k++) bx(a0 + (k * (a1 - a0)) / (nm + 1), 0.02, gy0 + gh / 2, 0.08, gh, 0.14, frame, METAL);
   }
-  // door: two glass leaves with frames, slightly recessed
+  // door: two glass leaves with frames, slightly recessed (walk-in shops: the
+  // leaves are live meshes owned by src/world/interiors, only the frame is static)
   for (const s of [-1, 1]) {
     const [x, z] = F.P(doorA + s * doorW / 4, -0.15);
-    G.add('box', x, y0 + 1.15, z, doorW / 2 - 0.08, 2.2, 0.04, linRGB(0.45, 0.52, 0.56), [0, 0.9, 0.05, 0], u.yaw);
-    bx(doorA + s * (doorW / 2), -0.1, y0 + 1.25, 0.1, 2.5, 0.16, frame, METAL);
-    bx(doorA + s * 0.05, -0.18, y0 + 1.1, 0.05, 0.5, 0.06, linRGB(0.7, 0.7, 0.7), METAL);
+    if (!u.enter) G.add('box', x, y0 + 1.15, z, doorW / 2 - 0.08, 2.2, 0.04, linRGB(0.45, 0.52, 0.56), [0, 0.9, 0.05, 0], u.yaw);
+    bx(doorA + s * (doorW / 2), -0.1, doorTop / 2, 0.1, doorTop, 0.16, frame, METAL);
+    if (!u.enter) bx(doorA + s * 0.05, -0.18, y0 + 1.1, 0.05, 0.5, 0.06, linRGB(0.7, 0.7, 0.7), METAL);
   }
-  bx(doorA, -0.1, y0 + 2.45, doorW + 0.1, 0.12, 0.16, frame, METAL);
+  bx(doorA, -0.1, doorTop, doorW + 0.1, 0.12, 0.16, frame, METAL);
+  if (u.enter && gy1 - doorTop > 0.3) {   // transom glass over the taller door
+    const [x, z] = F.P(doorA, 0);
+    G.add('box', x, (doorTop + gy1) / 2, z, doorW, gy1 - doorTop, 0.05, linRGB(0.55, 0.62, 0.66), [0, 0.9, 0.05, 0], u.yaw);
+  }
   // entry mat
   bx(doorA, 0.6, y0 + 0.012, doorW, 0.02, 1.0, linRGB(0.06, 0.06, 0.06), MATTE);
 
   awning(t, u, bx, cyl, sph, W, H, FAS);
-  interior(t, u, bx, cyl, sph, W, H, DEP, doorA, doorW, FAS);
+  if (u.enter) buildRoom(u, bx, cyl, sph, (a, o, y, sa, sy, so, col) => { const [x, z] = F.P(a, o); G.add('box', x, y, z, sa, sy, so, col, [0, 0.9, 0.05, 0], u.yaw); });
+  else interior(t, u, bx, cyl, sph, W, H, DEP, doorA, doorW, FAS);
   outside(t, u, bx, cyl, sph, W, H, doorA, doorW);
 }
 

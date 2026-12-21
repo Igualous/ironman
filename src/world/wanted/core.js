@@ -204,6 +204,16 @@ class Wanted {
     void unit;
   }
 
+  // a unit found the player somewhere canSee() does not look (e.g. searching the
+  // shop the player ran into: src/world/interiors). Same effect as a sighting.
+  reveal(pos) {
+    if (this.disposed || this.player.dead || this.level <= 0) return;
+    this._seenTick++;
+    this.sinceSeen = 0; this.lastSeenT = this.clock;
+    this.lastKnown.copy(pos || this.player.position);
+    if (this.state !== 'active') this._setState('active');
+  }
+
   // ------------------------------------------------------------ detection
   playerFlying() {
     const P = this.player;

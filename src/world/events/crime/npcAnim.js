@@ -56,6 +56,9 @@ export function stateOf(a) {
     case 'photo': return 'photo';
     case 'watch': return 'watch';
     case 'cheer': return 'cheer';
+    case 'sit': return 'sit';        // shop interiors (src/world/interiors)
+    case 'talk': return n.spd > 0.6 ? 'walk' : 'talk';
+    case 'work': return n.spd > 0.6 ? 'walk' : 'work';
     case 'hostage': return 'hostage';
     case 'carried': return 'carried';
     default: return n.spd > 3.4 ? 'run' : n.spd > 0.35 ? 'walk' : 'idle';
@@ -98,7 +101,7 @@ function buildTarget(a, dt, st) {
   T.sz[0] = -0.08 + br * 0.01; T.sz[1] = 0.08 - br * 0.01; T.ex[0] = T.ex[1] = 0.18; T.sx[0] = T.sx[1] = 0.04;
   T.hipz[0] = sh * 0.02; T.hipz[1] = sh * 0.02;
   const walk = sm(0.3, 1.6, n.spd), run = sm(3.4, 6.2, n.spd);
-  const upright = !['surrender', 'arrested', 'hide', 'defeat', 'carried', 'dodge'].includes(st);
+  const upright = !['surrender', 'arrested', 'hide', 'defeat', 'carried', 'dodge', 'sit'].includes(st);
   if (upright) locomotion(T, n, S, walk, run, t);
   if (S.cane && st !== 'carried') { T.sx[0] = 0.15; T.ex[0] = 0.2; T.sz[0] = -0.05; }
   switch (st) {
@@ -159,6 +162,25 @@ function buildTarget(a, dt, st) {
     }
     case 'photo': {
       T.sx[1] = 1.45; T.ex[1] = 1.25; T.sz[1] = -0.2; T.sx[0] = 1.2; T.ex[0] = 1.3; T.sz[0] = 0.25; T.hx = 0.05; T.hy = 0; T.tx = -0.02;
+      break;
+    }
+    case 'sit': {   // on a chair: thighs level, shins down, hands near the table
+      T.hip[0] = T.hip[1] = 1.5; T.kn[0] = T.kn[1] = -1.5; T.hipz[0] = T.hipz[1] = 0.04; T.rootY = -0.47;
+      T.sx[0] = T.sx[1] = 0.55; T.ex[0] = T.ex[1] = 0.85 + Math.sin(t * 0.9 + n.dir) * 0.08; T.sz[0] = -0.12; T.sz[1] = 0.12;
+      T.tx = 0.04; T.hx = 0.08 + Math.sin(t * 0.5) * 0.05;
+      break;
+    }
+    case 'talk': {  // conversational gestures
+      const g = Math.sin(t * 3.1 + n.dir), h = Math.sin(t * 2.3);
+      T.sx[1] = 0.45 + g * 0.18; T.ex[1] = 1.25 + h * 0.2; T.sz[1] = 0.15;
+      T.sx[0] = 0.25 - g * 0.1; T.ex[0] = 0.9 - h * 0.2; T.sz[0] = -0.12;
+      T.hy = Math.sin(t * 0.9) * 0.12; T.hx = Math.sin(t * 2.6) * 0.05;
+      break;
+    }
+    case 'work': {  // hands busy at bench height (cooking, wrenching, stocking)
+      const g = Math.sin(t * 4.2 + n.dir);
+      T.sx[0] = T.sx[1] = 0.9; T.ex[0] = 1.1 + g * 0.18; T.ex[1] = 1.1 - g * 0.18; T.sz[0] = -0.1; T.sz[1] = 0.1;
+      T.tx = -0.16; T.hx = 0.32;
       break;
     }
     case 'watch': {

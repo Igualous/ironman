@@ -1,10 +1,10 @@
-// Wanted system integration / acceptance test (15 numbered checks, real gameplay paths, dev hooks only to accelerate).
-//   GAME_URL=http://localhost:5731/ [Q=low|high] [PERF_ONLY=1] node scripts/dev/wanted_accept.mjs [outDir]
+// Wanted system integration / acceptance test (16 numbered checks, real gameplay paths, dev hooks only to accelerate).
+//   GAME_URL=http://localhost:5731/ [Q=low|high] [PERF_ONLY=1] [SHOP_ONLY=1] node scripts/dev/wanted_accept.mjs [outDir]
 import { chromium } from 'playwright';
 import { mkdirSync } from 'fs';
 const out = process.argv[2] || '/tmp/claude-1000/s/990728428831/scratchpad/accept';
 mkdirSync(out, { recursive: true });
-const Q = process.env.Q || 'low', PERF_ONLY = !!process.env.PERF_ONLY;
+const Q = process.env.Q || 'low', PERF_ONLY = !!process.env.PERF_ONLY, SHOP_ONLY = !!process.env.SHOP_ONLY;
 const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
@@ -59,7 +59,7 @@ const base = await G(() => window.snapCounts());
 const baseFt = await G(() => window.frameStats(300));
 console.log('baseline L0', JSON.stringify(base), 'frame', JSON.stringify(baseFt));
 
-if (!PERF_ONLY) {
+if (!PERF_ONLY && !SHOP_ONLY) {
   // shorter-than-default (but still staged) escape timers only where noted; L1 escape uses defaults
   await park(1);
   await page.waitForTimeout(1500);
@@ -219,8 +219,56 @@ if (!PERF_ONLY) {
   const res = await G(() => { const c = window.snapCounts(), w = __GAME__.wanted; const gr = w.ground; return { c, cars: gr?.cars?.length ?? -1, foot: gr?.foot?.length ?? -1, air: w.air?.list?.length ?? -1, emit: (gr?.cars || []).filter((u) => u.em).length, sirenAudio: __GAME__.audio?.ctx ? 'ctx' : 'noctx' }; });
   check(14, 'after clear: no wanted units / sirens left', gone && res.cars === 0 && res.foot === 0 && res.air === 0 && res.emit === 0, `enemies ${base.enemies}->${res.c.enemies} wantedUnits=${res.c.wantedUnits} objs ${base.objs}->${res.c.objs} meshes ${base.meshes}->${res.c.meshes} lights ${base.lights}->${res.c.lights}`);
 }
+if (!PERF_ONLY) {
+  if (SHOP_ONLY) await G(async () => { const T = await import('/src/world/wanted/table.js'); T.ESCAPE.lostHold.fill(2); T.ESCAPE.search.fill(3); T.ESCAPE.wide.fill(3); T.ESCAPE.step.fill(2); });
+  // ===== 16 walk-in shop as a hideout (src/world/interiors): door blocks sight, hide unseen -> stars to 0, leave clean
+  await cleanReset(); await park(12);
+  const sh = await G(() => {
+    const g = __GAME__, S = g.shops, P = g.player.position;
+    const u = S.shops.slice().sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
+    window.SU = u;
+    const w = g.wanted, a = S.toWorld(u, u.doorA, 6, 1.4), b = S.toWorld(u, u.doorA, -3, 1.4);
+    S.st(u); S._solid(u, true); w.los_.clear(); w.losUsed = 0; const closed = w.los(a, b);
+    S._solid(u, false); w.los_.clear(); w.losUsed = 0; const open = w.los(a, b);
+    S._solid(u, true); u.st.open = 0; u.st.want = 0;
+    return { id: u.id, key: u.type.key, d: Math.round(Math.hypot(u.x - P.x, u.z - P.z)), closed, open };
+  });
+  check('16a', 'shop door: closed blocks line of sight, open does not', sh.closed === false && sh.open === true, JSON.stringify(sh));
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; g.wanted.dev.setLevel(2); g.player.position.copy(S.toWorld(u, u.doorA, -3, 0.2)); g.player.velocity.set(0, 0, 0); window.hold = null; });
+  await page.waitForTimeout(1500);
+  const in16 = await G(() => ({ ...__GAME__.shops.debug(), indoors: __GAME__.player.indoors, l: __GAME__.wanted.level }));
+  const hidLog = [];
+  const cleared16 = await wait(() => { const w = __GAME__.wanted; return w.level === 0 && w.state === 'clear'; }, 420000, 1000);
+  const still = await G(() => ({ indoors: __GAME__.player.indoors, inside: __GAME__.shops.inside?.id ?? null }));
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; S.toggleDoor(u, 1); });
+  await page.waitForTimeout(800);
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; g.player.position.copy(S.toWorld(u, u.doorA, 4, 0.2)); });
+  await page.waitForTimeout(3000);
+  const out16 = await G(() => ({ indoors: __GAME__.player.indoors, l: __GAME__.wanted.level, st: __GAME__.wanted.state }));
+  hidLog.push(JSON.stringify({ in16, still, out16 }));
+  check(16, 'hide in a shop unseen until the stars drop to 0, then walk out clean', in16.inside === sh.id && in16.indoors && in16.l >= 1 && cleared16 && still.indoors && !out16.indoors && out16.l === 0 && out16.st === 'clear', hidLog.join(' '));
+  // ===== 16b seen going in: a foot unit at the door searches the shop and flushes the player out
+  await G(async () => { const T = await import('/src/world/wanted/table.js'); T.ESCAPE.lostHold.fill(60); T.ESCAPE.search.fill(60); });   // the search must outlast the units' arrival
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; g.wanted.dev.setLevel(2); g.player.position.copy(S.toWorld(u, u.doorA, 1.6, 0.2)); g.wanted.report(null, true); });
+  await page.waitForTimeout(200);
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; S.toggleDoor(u, 1); g.wanted.report(null, true); g.player.position.copy(S.toWorld(u, u.doorA, -3, 0.2)); });
+  await page.waitForTimeout(800);
+  const sus = await G(() => ({ suspect: SU.st.suspect, indoors: __GAME__.player.indoors }));
+  const ground = (x) => x.wanted && x.alive && (x.wanted.faction === 'police' || x.wanted.faction === 'military') && x.position.y - __GAME__.world.groundHeight(x.position.x, x.position.z) < 4;
+  await G((src) => { window.__ground = eval(src); }, ground.toString());
+  const cop = await wait(() => __GAME__.enemies.list.some(window.__ground), 150000, 1000);
+  // hold one unit at the door (moved right before the shop's check each frame; its own AI would walk it off)
+  await G(() => { const S = __GAME__.shops, orig = S._hideout; window.__orig = orig; S._hideout = function (dt, u, w) { const e = __GAME__.enemies.list.find(window.__ground); if (e) { const p = S.toWorld(u, u.doorA, 3, e.position.y); e.position.x = p.x; e.position.z = p.z; } return orig.call(S, dt, u, w); }; });
+  const found = await wait(() => SU.st.found, 150000, 1000);   // 3.5 s of game time (headless runs slow)
+  const f16 = await G(() => { __GAME__.shops._hideout = window.__orig; const g = __GAME__; return { found: SU.st.found, indoors: g.player.indoors, st: g.wanted.state, seen: +g.wanted.sinceSeen.toFixed(1), stats: g.shops.debug() }; });
+  check('16b', 'seen entering: a unit at the door searches the shop and finds the player', sus.suspect && sus.indoors && cop && found && !f16.indoors && f16.st === 'active', JSON.stringify({ sus, cop, f16 }));
+  await shot('16_shop');
+  await G(() => { const g = __GAME__, S = g.shops, u = SU; g.player.position.copy(S.toWorld(u, u.doorA, 5, 0.2)); });
+  await cleanReset();
+}
 
 // ===== 15 performance + leaks
+if (!SHOP_ONLY) {
 console.log('-- perf');
 await cleanReset(); await park(11);
 await page.waitForTimeout(3000);
@@ -257,6 +305,7 @@ for (let i = 0; i < N; i++) {
 }
 const last = cyc[cyc.length - 1].after, first = cyc[0].after;
 check('15b', `L3->0->L3 x${N}: units released, no growth of enemies.list / scene objects / heap`, cyc.every((c) => c.released) && last.wantedUnits === 0 && last.objs - first.objs <= 40 && (last.heapMB < 0 || last.heapMB - first.heapMB < 25), `objs ${first.objs}->${last.objs} (base ${base.objs}) enemies ${first.enemies}->${last.enemies} heap ${first.heapMB}->${last.heapMB} MB`);
+}
 
 console.log(`spam: ${logSpam} JSON console lines`);
 check('err', 'no page errors / console.error', errors.length === 0 && logSpam < 5, errors.slice(0, 6).join(' | '));

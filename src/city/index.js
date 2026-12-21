@@ -98,6 +98,7 @@ export async function createWorld(scene, renderer, onProgress = () => {}) {
     colliders: solid.list,
     roads, buildings, landmarks, props, parks, veg,
     stark: buildings.stark,
+    shops: buildings.shopUnits,   // walk-in shop units (src/world/interiors)
     beacons: buildings.beacons,
     cellSize: 92,
     gridSize: 15,

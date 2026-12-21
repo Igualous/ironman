@@ -567,7 +567,7 @@ export function buildBuildings(layout, scene, colliders, rng) {
     industrial: (lot) => industrial(lot),
     signs, signQueue: [], screens, stream,
     lights: [], roofTrees: [], flags: [], holos: [], flares: [], smokeStacks: [], parkedSpots: [], parkingLots: [],
-    poiInfo: [], named: [], landmarks: [], shopCount: 0, shopTypes: new Set(),
+    poiInfo: [], named: [], landmarks: [], shopCount: 0, shopTypes: new Set(), shopUnits: [],
   };
   const A = K.A = makeArchetypes(K);
   const A2 = K.A2 = makeArchetypes2(K, A);
@@ -766,8 +766,8 @@ export function buildBuildings(layout, scene, colliders, rng) {
   return {
     meshes, storefronts, roofs, billboards, beacons, searchlightRoofs, stark, props, facadeMat, detMat, glassMat, signMat, screenMat,
     stream, lod, flags: K.flags, holos: K.holos, flares: K.flares, smokeStacks: K.smokeStacks, roofTrees: K.roofTrees,
-    parkedSpots: K.parkedSpots, parkingLots: K.parkingLots, pois: K.poiInfo, named: K.named, lights: K.lights, landmarks: K.landmarks,
-    stats: { shops: K.shopCount, shopTypes: K.shopTypes.size, signs: K.signQueue.length, tiles: signs.tiles.length, streamItems: stream.items },
+    parkedSpots: K.parkedSpots, parkingLots: K.parkingLots, shopUnits: K.shopUnits, pois: K.poiInfo, named: K.named, lights: K.lights, landmarks: K.landmarks,
+    stats: { shops: K.shopCount, walkIn: K.shopUnits.length, shopTypes: K.shopTypes.size, signs: K.signQueue.length, tiles: signs.tiles.length, streamItems: stream.items },
   };
 }
 

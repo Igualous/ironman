@@ -32,6 +32,7 @@ sys.ground / sys.air / sys.heroes   // the force instances (may be null)
 
 sys.crime(type, pos, meta?)       // add threat (TABLE in table.js), refresh lastKnown, reset decay
 sys.report(unit, sees)            // a unit reports this tick: sees=true → lastKnown = player pos, state 'active'
+sys.reveal(pos?)                  // the player was found where canSee() does not look (searched shop, src/world/interiors): same as a sighting
 sys.canSee(fromPos, { range = 160, dir = null, fov = 2.2, air = false }) -> bool
                                   // distance + FOV + LOS (cached/throttled) + player.indoors + altitude/speed modifiers
 sys.los(a, b) -> bool             // raw cached building LOS, budgeted per frame; do not call world.raycast yourself in loops

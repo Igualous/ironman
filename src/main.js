@@ -13,6 +13,7 @@ import { Player } from './player.js';
 import { FX } from './particles.js';
 import { EnemyManager, pointHitEnemy } from './enemies.js';
 import { createWanted } from './world/wanted/index.js';   // GTA-style 5-level wanted system (?nowanted disables)
+import { ShopInteriors } from './world/interiors/index.js';   // walk-in shops: doors, interiors, hideouts
 import { createHeroes } from './world/heroes/index.js';   // Free Roam heroes (Cap / Thor / Widow / Hawkeye on routines)
 import { WeaponSystem } from './weapons.js';
 import { MissionManager } from './missions.js';
@@ -133,7 +134,7 @@ const nextFrame = () => new Promise((r) => setTimeout(r, 0));
 
 const hud = new HUD();
 const input = new Input(renderer.domElement);
-let env, world, fx, player, enemies, weapons, missions, signals, traffic, crowd, heli, tower, havoc, living, acts, heroes, wanted;
+let env, world, fx, player, enemies, weapons, missions, signals, traffic, crowd, heli, tower, havoc, living, acts, heroes, wanted, shops;
 const showcase = { group: new THREE.Group(), suit: null, y: 165, pos: new THREE.Vector3() };
 
 let state = 'loading';
@@ -230,6 +231,8 @@ async function boot() {
   // Stark Tower: interior, elevators, armory
   tower = new StarkTower({ scene, world, fx, renderer });
   tower.onEnter = (room) => { hud.jarvis(room === 'hangar' ? 'Welcome home, sir. The armory is ready.' : room === 'lab' ? 'Research level. Mind the welding.' : 'Welcome to Stark Tower, sir.'); };
+  // walk-in shops (Free Roam): doors, interiors, staff + customers, pursuit hideouts
+  shops = new ShopInteriors({ scene, world, player, hud, tower, camera, wanted: () => wanted });
 
   // explosions frighten the city: traffic halts, sirens start, people run
   const baseExplosion = fx.explosion.bind(fx);
@@ -310,7 +313,7 @@ async function boot() {
   const q = new URLSearchParams(location.search);
   if (q.get('story')) {
     state = 'story';
-    wanted?.reset();
+    wanted?.reset(); shops?.reset();
     hud.showScreen(null);
     story.startMission(q.get('story'), q.get('cp'));
   }
@@ -320,7 +323,7 @@ async function boot() {
 
   if (import.meta.env.DEV) {
     window.__ARMOR__ = armorPoolStats;
-    window.__GAME__ = { input, audio, heroes, wanted, acts, living, story, storySave, player, enemies, weapons, missions, world, scene, camera, env, traffic, crowd, renderer, quality, fx, hud, heli, tower, havoc, get composer() { return composer; }, get bay() { return bay; }, get hall() { return hall; }, get hallActive() { return hallActive; }, get bayActive() { return bayActive; }, get state() { return state; }, towerApi: { openArmory, confirmArmory, armoryStep, ride: (to) => tower.ride(to, player) } };
+    window.__GAME__ = { input, audio, heroes, wanted, shops, acts, living, story, storySave, player, enemies, weapons, missions, world, scene, camera, env, traffic, crowd, renderer, quality, fx, hud, heli, tower, havoc, get composer() { return composer; }, get bay() { return bay; }, get hall() { return hall; }, get hallActive() { return hallActive; }, get bayActive() { return bayActive; }, get state() { return state; }, towerApi: { openArmory, confirmArmory, armoryStep, ride: (to) => tower.ride(to, player) } };
   }
 }
 
@@ -762,12 +765,15 @@ function updateTowerHud() {
       else text = `SUIT UP · ${d.name}`;
     }
   }
+  if (!text && !elevOpen) text = shops?.prompt() || '';
   promptEl.box.classList.toggle('on', !!text);
   promptEl.box.classList.toggle('locked', locked);
   if (text) promptEl.box.querySelector('span').textContent = text;
   const R = tower.room && ROOMS[tower.room];
-  promptEl.tag.classList.toggle('on', !!R);
+  const shopTag = !R && shops?.tag();
+  promptEl.tag.classList.toggle('on', !!R || !!shopTag);
   if (R) promptEl.tag.textContent = `STARK TOWER · ${R.label} · L${R.floor}`;
+  else if (shopTag) promptEl.tag.textContent = shopTag;
   if (!tower.cab && elevOpen) closeElevatorPanel();
 }
 function setupBayControls() {
@@ -802,7 +808,7 @@ function setupModeHub() {
   document.getElementById('modeStory').addEventListener('click', () => {
     audio.init(); audio.ui(900);
     state = 'story';
-    wanted?.reset();
+    wanted?.reset(); shops?.reset();
     jarvisVoice.stop();   // Free Roam JARVIS never talks over the Story dialogue
     hud.showScreen(null);
     story.enter();
@@ -891,7 +897,7 @@ async function showMark1Showcase() {
 }
 
 function returnToHub() {
-  wanted?.reset();
+  wanted?.reset(); shops?.reset();
   state = 'menu';
   hud.showScreen('menuScreen');
   setMenuPanel(null);
@@ -966,7 +972,7 @@ async function launch() {
   await hud.bootSequence(player.def.name);
   await warm;
   state = 'playing';
-  wanted?.reset();
+  wanted?.reset(); shops?.reset();
   hud.setActive(true);
   audio.hudOn();
   input.requestLock();
@@ -1031,7 +1037,7 @@ function quitToMenu() {
   hud.setActive(false);
   living?.suspend();
   acts?.suspend();
-  wanted?.reset();
+  wanted?.reset(); shops?.reset();
   enemies.clearAll();
   player.respawn();
   player.group.visible = false;
@@ -1047,7 +1053,7 @@ renderer.domElement.addEventListener('click', () => {
 document.getElementById('resumeBtn').addEventListener('click', resume);
 document.getElementById('quitBtn').addEventListener('click', quitToMenu);
 document.getElementById('respawnBtn').addEventListener('click', () => {
-  wanted?.reset();
+  wanted?.reset(); shops?.reset();
   player.respawn();
   state = 'playing';
   hud.showScreen(null);
@@ -1076,6 +1082,7 @@ input.onKeyPress = (code) => {
     if (code !== 'Escape') return;
   }
   if (state === 'playing') {
+    if (code === 'KeyE' && !elevOpen && shops?.interact()) return;   // shop doors, counters, staff, TVs
     if (acts?.key(code)) return;   // Stark Database (F2), run cancel (K)
     const mapWas = !!living?.map.open;
     if (code === 'KeyM' && missions.open) missions.toggleCatalog(false);
@@ -1291,6 +1298,7 @@ function frame() {
   // the armory menu freezes the city outside the hangar (still backdrop)
   if (armory) world.update(dt, elapsed, camera); else simulateCity(dt);
   tower.update(dt, player, camera);
+  shops.update(dt, state === 'playing' && !tower.busy);
   if (armory) updateArmoryCamera(dt);
   updateTowerHud();
   fx.update(dt, camera);

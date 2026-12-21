@@ -30,6 +30,7 @@ export class StarkTower {
     this.room = null;
     this.cab = null;
     this.busy = false;        // elevator ride in progress
+    this.lend = null;         // { key, fill } light setup borrowed by a walk-in shop
     this.near = null;         // current interaction candidate
     this.worn = -1;
     this.unlocked = () => true;
@@ -180,9 +181,19 @@ export class StarkTower {
 
   // ---------------------------------------------------------------- lights
   _rig(on, player) {
-    for (const l of [this.key, this.fill]) l.visible = on;
-    if (player) player.glowLight.visible = !on;
+    // outside the tower the pair can be lent to another interior (walk-in shops,
+    // src/world/interiors): same light set, so no shader recompiles either way
+    const lend = !on && this.lend;
+    for (const l of [this.key, this.fill]) l.visible = on || !!lend;
+    if (player) player.glowLight.visible = !on && !lend;
+    if (lend) {
+      for (const [l, L] of [[this.key, lend.key], [this.fill, lend.fill]]) {
+        l.position.copy(L.pos); l.target.position.copy(L.target); l.intensity = L.intensity; l.color.copy(L.color); l.angle = L.angle ?? 1.25; l.distance = L.distance ?? 46;
+      }
+      return;
+    }
     if (!on || !this.room) return;
+    this.key.color.setHex(0xfff1de); this.fill.color.setHex(0x9fd8ff); this.key.angle = 1.25; this.fill.angle = 1.1; this.key.distance = 46; this.fill.distance = 40;
     const R = ROOMS[this.room];
     const mx = (R.x0 + R.x1) / 2, mz = (R.z0 + R.z1) / 2, top = R.y1 - 0.4;
     const night = ENV.uNight.value;
