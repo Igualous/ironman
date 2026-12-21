@@ -1,7 +1,7 @@
 {
   "name": "ironman",
   "version": "1.0.0",
-  "description": "",
+  "description": "Arc Vanguard — jogo de Homem de Ferro no navegador (Three.js, tudo procedural)",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",

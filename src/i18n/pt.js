@@ -1,8 +1,8 @@
 // Portuguese (pt-BR): menus, HUD, tower, free roam, shared words. Key = exact English text.
 export const PT = {
   // ---- main menu / HUD shell ----
-  'IRON MAN — LEGION PROTOCOL': 'HOMEM DE FERRO — PROTOCOLO LEGIÃO',
-  'LEGION PROTOCOL': 'PROTOCOLO LEGIÃO',
+  'IRON MAN — ARC VANGUARD': 'HOMEM DE FERRO — VANGUARDA ARC',
+  'ARC VANGUARD': 'VANGUARDA ARC',
   'IRON MAN': 'HOMEM DE FERRO',
   'INITIALIZING': 'INICIALIZANDO',
   'ARMOR INTEGRITY': 'INTEGRIDADE DA ARMADURA',

@@ -272,7 +272,7 @@ export class StoryMode {
       <div class="gap"></div>
       ${R('ARMOR', K.armor)}${R('LOCATIONS', K.places)}
       <div class="gap"></div>
-      ${R('A FAN-MADE CAMPAIGN', 'Iron Man: Legion Protocol')}
+      ${R('A FAN-MADE CAMPAIGN', 'Iron Man: Arc Vanguard')}
       ${R('ALL MODELS, AUDIO & MUSIC', 'Procedurally generated in-engine')}
       <div class="gap"></div>
       <div class="r">${K.next}</div>
@@ -288,7 +288,7 @@ export class StoryMode {
       <div class="gap"></div>
       ${R('ARMOR', 'Mark I · Mark II · Mark III')}${R('LOCATIONS', 'Kunar Province · The Caves · Malibu · Gulmira-style village · Stark Industries')}
       <div class="gap"></div>
-      ${R('A FAN-MADE CAMPAIGN', 'Iron Man: Legion Protocol')}
+      ${R('A FAN-MADE CAMPAIGN', 'Iron Man: Arc Vanguard')}
       ${R('ALL MODELS, AUDIO & MUSIC', 'Procedurally generated in-engine')}
       <div class="gap"></div>
       <h2>CHAPTER 2</h2><div class="r">IRON MAN 2: OVERLOAD — NOW PLAYABLE</div>
